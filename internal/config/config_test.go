@@ -10,13 +10,13 @@ import (
 func TestParseDefaultsByType(t *testing.T) {
 	cfg, err := Parse([]byte(`
 connections:
-  - {name: a, type: s3, access_key_id: k, secret_access_key: s}
-  - {name: b, type: R2, endpoint: "https://acc.r2.cloudflarestorage.com/", access_key_id: k, secret_access_key: s}
-  - {name: c, type: oss, endpoint: "https://oss-cn-hangzhou.aliyuncs.com", access_key_id: k, secret_access_key: s}
-  - {name: d, type: oss, endpoint: "https://oss-cn-beijing-internal.aliyuncs.com", access_key_id: k, secret_access_key: s}
-  - {name: e, type: cos, endpoint: "https://cos.ap-guangzhou.myqcloud.com", access_key_id: k, secret_access_key: s, buckets: [" x-125 ", ""]}
-  - {name: f, type: minio, endpoint: "http://127.0.0.1:9000", access_key_id: k, secret_access_key: s}
-  - {name: g, type: minio, endpoint: "http://127.0.0.1:9000", path_style: false, region: eu, access_key_id: k, secret_access_key: s}
+  - {name: a, type: s3, bucket: bk, access_key_id: k, secret_access_key: s}
+  - {name: b, type: R2, endpoint: "https://acc.r2.cloudflarestorage.com/", bucket: bk, access_key_id: k, secret_access_key: s}
+  - {name: c, type: oss, endpoint: "https://oss-cn-hangzhou.aliyuncs.com", bucket: bk, access_key_id: k, secret_access_key: s}
+  - {name: d, type: oss, endpoint: "https://oss-cn-beijing-internal.aliyuncs.com", bucket: bk, access_key_id: k, secret_access_key: s}
+  - {name: e, type: cos, endpoint: "https://cos.ap-guangzhou.myqcloud.com", bucket: " x-125 ", prefix: "/team/a/", access_key_id: k, secret_access_key: s}
+  - {name: f, type: minio, endpoint: "http://127.0.0.1:9000", bucket: bk, access_key_id: k, secret_access_key: s}
+  - {name: g, type: minio, endpoint: "http://127.0.0.1:9000", path_style: false, region: eu, bucket: bk, access_key_id: k, secret_access_key: s}
 `))
 	if err != nil {
 		t.Fatal(err)
@@ -43,8 +43,11 @@ connections:
 	if got := cfg.Connections[1].Type; got != TypeR2 {
 		t.Errorf("type should be lower-cased, got %q", got)
 	}
-	if b := cfg.Connections[4].Buckets; len(b) != 1 || b[0] != "x-125" {
-		t.Errorf("buckets should be trimmed and empty entries dropped, got %q", b)
+	if c := cfg.Connections[4]; c.Bucket != "x-125" || c.Prefix != "team/a/" {
+		t.Errorf("bucket should be trimmed and prefix normalized, got %q %q", c.Bucket, c.Prefix)
+	}
+	if c := cfg.Connections[0]; c.Prefix != "" {
+		t.Errorf("no prefix means the bucket root, got %q", c.Prefix)
 	}
 	if _, err := cfg.Find("c"); err != nil {
 		t.Error(err)
@@ -56,16 +59,20 @@ connections:
 
 func TestParseErrors(t *testing.T) {
 	cases := map[string]string{
-		"缺少 name":                 `connections: [{type: s3, access_key_id: k, secret_access_key: s}]`,
-		"缺少 access_key":           `connections: [{name: a, type: s3}]`,
-		"不支持的 type":               `connections: [{name: a, type: gcs, access_key_id: k, secret_access_key: s}]`,
-		"需要 endpoint":             `connections: [{name: a, type: minio, access_key_id: k, secret_access_key: s}]`,
-		"不支持 path-style":          `connections: [{name: a, type: oss, endpoint: "https://oss-cn-hangzhou.aliyuncs.com", path_style: true, access_key_id: k, secret_access_key: s}]`,
-		"无法从 endpoint":            `connections: [{name: a, type: cos, endpoint: "https://example.com", access_key_id: k, secret_access_key: s}]`,
-		"http(s)://":              `connections: [{name: a, type: minio, endpoint: "127.0.0.1:9000", access_key_id: k, secret_access_key: s}]`,
-		"名称重复":                    "connections:\n  - {name: a, type: s3, access_key_id: k, secret_access_key: s}\n  - {name: a, type: s3, access_key_id: k, secret_access_key: s}",
+		"缺少 name":                 `connections: [{type: s3, bucket: bk, access_key_id: k, secret_access_key: s}]`,
+		"缺少 access_key":           `connections: [{name: a, type: s3, bucket: b}]`,
+		"不支持的 type":               `connections: [{name: a, type: gcs, bucket: bk, access_key_id: k, secret_access_key: s}]`,
+		"需要 endpoint":             `connections: [{name: a, type: minio, bucket: bk, access_key_id: k, secret_access_key: s}]`,
+		"不支持 path-style":          `connections: [{name: a, type: oss, endpoint: "https://oss-cn-hangzhou.aliyuncs.com", path_style: true, bucket: bk, access_key_id: k, secret_access_key: s}]`,
+		"无法从 endpoint":            `connections: [{name: a, type: cos, endpoint: "https://example.com", bucket: bk, access_key_id: k, secret_access_key: s}]`,
+		"http(s)://":              `connections: [{name: a, type: minio, endpoint: "127.0.0.1:9000", bucket: bk, access_key_id: k, secret_access_key: s}]`,
+		"名称重复":                    "connections:\n  - {name: a, type: s3, bucket: bk, access_key_id: k, secret_access_key: s}\n  - {name: a, type: s3, bucket: bk, access_key_id: k, secret_access_key: s}",
 		"格式错误":                    "connections: [",
 		"第 1 行：未知字段 acess_key_id": `connections: [{name: a, type: s3, acess_key_id: k, secret_access_key: s}]`,
+		"缺少 bucket":               `connections: [{name: a, type: s3, access_key_id: k, secret_access_key: s}]`,
+		"不能包含 /":                  `connections: [{name: a, type: s3, bucket: a/b, access_key_id: k, secret_access_key: s}]`,
+		"起始目录不合法":                 `connections: [{name: a, type: s3, bucket: b, prefix: "a/../b", access_key_id: k, secret_access_key: s}]`,
+		"已改为 bucket":              `connections: [{name: a, type: s3, buckets: [b], access_key_id: k, secret_access_key: s}]`,
 	}
 	for want, input := range cases {
 		_, err := Parse([]byte(input))

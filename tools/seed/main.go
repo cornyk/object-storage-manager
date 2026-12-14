@@ -2,7 +2,8 @@
 //
 //   - demo:         a small, tidy bucket used for the README screenshots;
 //   - archive-2026: edge cases — 1005 objects in one folder (paging), a very long
-//     name, special characters and a PNG image for the preview.
+//     name, special characters and a PNG image for the preview;
+//   - osm-perm:     for keys limited to this one bucket (scripts/lib-s3.sh).
 //
 // Usage: go run ./tools/seed <endpoint> <access-key> <secret-key>
 package main
@@ -52,6 +53,12 @@ func main() {
 		edge[fmt.Sprintf("many/item-%04d.txt", i)] = []byte(fmt.Sprint(i))
 	}
 	seed(ctx, c, "archive-2026", edge)
+
+	// Bucket for the restricted identities of scripts/lib-s3.sh.
+	seed(ctx, c, "osm-perm", map[string][]byte{
+		"shared/report.txt": []byte("Visible to keys limited to this bucket.\n"),
+		"shared/data.csv":   []byte("id,value\n1,42\n"),
+	})
 }
 
 func seed(ctx context.Context, c *s3.Client, bucket string, objs map[string][]byte) {

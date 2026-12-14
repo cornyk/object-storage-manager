@@ -11,7 +11,11 @@ All notable changes to this project are documented here. The format follows
 ### Added
 - First release.
 - Connections to AWS S3, Cloudflare R2, Alibaba Cloud OSS, Tencent Cloud COS, MinIO
-  and other S3-compatible services from a local YAML config file.
+  and other S3-compatible services. Each connection opens one bucket, optionally at a
+  start folder (no ListBuckets permission needed). Connections are stored in a local
+  YAML file that can be edited in the app (add, edit, test, duplicate, delete) or by
+  hand. Keys scoped to one bucket are enough; without the list permission the app
+  names the missing permission, and uploads still check for existing objects.
 - Folder browsing with paging, sorting and filtering.
 - Upload of files and folders (dialog or drag-and-drop) with multipart upload and an
   existing-file check (skip existing / overwrite all / cancel); download of files,

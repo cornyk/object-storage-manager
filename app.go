@@ -51,6 +51,8 @@ type ConnInfo struct {
 	Name     string `json:"name"`
 	Type     string `json:"type"`
 	Endpoint string `json:"endpoint"`
+	Bucket   string `json:"bucket"`
+	Prefix   string `json:"prefix"` // start folder ("" or ending in "/"); browsing stays below it
 }
 
 // State is the result of loading the config file.
@@ -90,7 +92,7 @@ func (a *App) LoadConfig() State {
 	}
 	a.cfg = cfg
 	for _, c := range cfg.Connections {
-		st.Connections = append(st.Connections, ConnInfo{Name: c.Name, Type: c.Type, Endpoint: c.Endpoint})
+		st.Connections = append(st.Connections, ConnInfo{Name: c.Name, Type: c.Type, Endpoint: c.Endpoint, Bucket: c.Bucket, Prefix: c.Prefix})
 	}
 	return st
 }
@@ -138,18 +140,73 @@ func (a *App) client(name string) (*storage.Client, error) {
 	return c, nil
 }
 
-// ---------- Browsing ----------
+// ---------- Editing connections ----------
+// The app edits the same config file that can be edited by hand: only the
+// changed entry is rewritten, and stored secrets never travel to the UI.
 
-// ListBuckets lists the buckets of a connection.
-func (a *App) ListBuckets(conn string) ([]storage.Bucket, error) {
-	c, err := a.client(conn)
+func (a *App) path() (string, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.configPath == "" {
+		return "", i18n.Errorf("cfg.pathunknown")
+	}
+	return a.configPath, nil
+}
+
+// GetConnection returns connection name as written in the config file, for
+// the editor. Secrets are left out; HasSecret tells whether one is stored.
+func (a *App) GetConnection(name string) (*config.Form, error) {
+	p, err := a.path()
 	if err != nil {
 		return nil, err
 	}
+	return config.ReadForm(p, name)
+}
+
+// SaveConnection stores f, replacing connection oldName ("" adds a new one),
+// and reloads the config. Empty secret fields take the stored values of
+// f.SecretsFrom.
+func (a *App) SaveConnection(oldName string, f config.Form) (State, error) {
+	p, err := a.path()
+	if err != nil {
+		return State{}, err
+	}
+	if err := config.SaveConnection(p, oldName, f); err != nil {
+		return State{}, err
+	}
+	return a.LoadConfig(), nil
+}
+
+// DeleteConnection removes connection name from the config file and reloads it.
+func (a *App) DeleteConnection(name string) (State, error) {
+	p, err := a.path()
+	if err != nil {
+		return State{}, err
+	}
+	if err := config.DeleteConnection(p, name); err != nil {
+		return State{}, err
+	}
+	return a.LoadConfig(), nil
+}
+
+// TestConnection checks f without saving it: the bucket (and start folder)
+// must be listable with these credentials. f.SecretsFrom lets an edited or
+// duplicated connection be tested with its stored secret.
+func (a *App) TestConnection(f config.Form) error {
+	p, err := a.path()
+	if err != nil {
+		return err
+	}
+	c, err := config.Resolve(p, f)
+	if err != nil {
+		return err
+	}
 	ctx, cancel := a.reqCtx()
 	defer cancel()
-	return c.ListBuckets(ctx)
+	return storage.New(c).Check(ctx, c.Bucket, c.Prefix)
 }
+
+// ---------- Browsing ----------
 
 // List returns one page of the folder at prefix.
 func (a *App) List(conn, bucket, prefix, token string) (*storage.Page, error) {

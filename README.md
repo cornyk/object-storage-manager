@@ -17,6 +17,9 @@ login: start the app, pick a bucket, get to work.
 
 ## Features
 
+- **Connections** that open one bucket each, optionally at a start folder, so keys
+  limited to a bucket or folder just work. Add, edit, test and duplicate them in the
+  app, or edit the YAML file by hand.
 - **Browse** buckets as folders, with breadcrumbs, sorting, filtering and paging for large folders.
 - **Upload** files and whole folders via dialog or drag-and-drop. Large files use parallel
   multipart upload. When files already exist you choose: skip them, overwrite all, or cancel.
@@ -58,7 +61,21 @@ Download the package for your system from the
 
 ## Configuration
 
-On first start the app writes a commented template and shows where it is:
+Each connection opens **one bucket**, optionally at a start folder. The app never
+calls ListBuckets, so keys limited to a single bucket, or to one folder in it, work
+as they are.
+
+**In the app:** click **+** next to *Connections* to add one, or hover a connection
+and click the pencil to edit, duplicate or delete it. **Test** checks the bucket and
+start folder with the entered keys before you save. When editing, leave the secret
+empty to keep the stored one: stored secrets are never shown in the app.
+
+![Connection editor](docs/screenshots/conn-editor-en.png)
+
+**In the config file:** connections live in a YAML file that you can also edit by hand
+(**Open config** opens it in your text editor; click **Reload** afterwards). The app
+only rewrites the entry you change and keeps your comments. On first start it writes
+a commented template here:
 
 | System  | Location |
 |---------|----------|
@@ -66,23 +83,24 @@ On first start the app writes a commented template and shows where it is:
 | Windows | `%AppData%\osm\config.yaml` |
 | Linux   | `~/.config/osm/config.yaml` (or `$XDG_CONFIG_HOME/osm/config.yaml`) |
 
-Set `OSM_CONFIG=/path/to/config.yaml` to use a different file. Edit it (the **Open
-config** button opens it in your text editor), then click **Reload**:
+Set `OSM_CONFIG=/path/to/config.yaml` to use a different file.
 
 ```yaml
 connections:
   - name: Production R2
     type: r2
     endpoint: https://<account_id>.r2.cloudflarestorage.com
+    bucket: images
     access_key_id: "..."
     secret_access_key: "..."
 
-  - name: Assets on OSS
+  - name: Team A logs on OSS
     type: oss
     endpoint: https://oss-cn-hangzhou.aliyuncs.com
+    bucket: company-data
+    prefix: team-a/logs          # the key may only access this folder
     access_key_id: "..."
     secret_access_key: "..."
-    buckets: [my-assets]      # needed when the key cannot call ListBuckets
 ```
 
 | Field | Required | Description |
@@ -91,10 +109,28 @@ connections:
 | `type` | no | See the table above; defaults to `other` |
 | `endpoint` | for all but `s3` | `http(s)://` service URL |
 | `region` | no | Defaults per type |
+| `bucket` | yes | The bucket this connection opens |
+| `prefix` | no | Start folder; browsing stays inside it |
 | `access_key_id`, `secret_access_key` | yes | Credentials |
 | `session_token` | no | For temporary credentials |
 | `path_style` | no | Force path-style (`true`) or virtual-hosted (`false`) addressing |
-| `buckets` | no | Fixed bucket list instead of calling ListBuckets |
+
+### Permissions
+
+A key scoped to the one bucket is enough; the app never needs to list buckets or
+change bucket settings.
+
+| Feature | AWS S3 / MinIO / R2 | Alibaba Cloud OSS | Tencent Cloud COS |
+|---------|---------------------|-------------------|-------------------|
+| Browse folders, test the connection | `s3:ListBucket` | `oss:ListObjects` | `cos:GetBucket` |
+| Preview, download, pre-signed links | `s3:GetObject` | `oss:GetObject` | `cos:GetObject`, `cos:HeadObject` |
+| Upload, new folder | `s3:PutObject` | `oss:PutObject` | `cos:PutObject` and the multipart upload actions |
+| Clean up cancelled large uploads (optional) | `s3:AbortMultipartUpload` | `oss:AbortMultipartUpload` | `cos:AbortMultipartUpload` |
+| Delete | `s3:DeleteObject` | `oss:DeleteObject` | `cos:DeleteObject` |
+
+Without the list permission the app cannot show folder contents, so it is of little
+use: it says which permission is missing, and only uploading still works. Ask for
+the list permission on the bucket (or on the start folder) as well.
 
 Unknown keys are rejected, so a typo such as `acess_key_id` is reported instead of
 being silently ignored. UI preferences (theme, language) are stored next to the config

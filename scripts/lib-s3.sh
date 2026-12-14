@@ -9,6 +9,14 @@
 S3_IMAGE="${OSM_S3_IMAGE:-chrislusf/seaweedfs:4.57}"
 S3_AK=osmtest
 S3_SK=osmtestsecret
+# Restricted identities for permission tests, limited to the bucket S3_PERM_BUCKET:
+# S3_RW_* may read, write and list objects (typical "read/write on one bucket");
+# S3_NOLIST_* may read and write objects but not list them. Neither may list buckets.
+S3_PERM_BUCKET=osm-perm
+S3_RW_AK=osmrw
+S3_RW_SK=osmrwsecret
+S3_NOLIST_AK=osmnolist
+S3_NOLIST_SK=osmnolistsecret
 
 start_test_s3() {
   local net="$1" name="$2"
@@ -24,8 +32,12 @@ start_test_s3() {
   docker network create "$net" >/dev/null
 
   _S3_CONF="$(mktemp)"
-  printf '{"identities":[{"name":"admin","credentials":[{"accessKey":"%s","secretKey":"%s"}],"actions":["Admin","Read","Write","List","Tagging"]}]}' \
-    "$S3_AK" "$S3_SK" >"$_S3_CONF"
+  local b="$S3_PERM_BUCKET"
+  printf '{"identities":[
+    {"name":"admin","credentials":[{"accessKey":"%s","secretKey":"%s"}],"actions":["Admin","Read","Write","List","Tagging"]},
+    {"name":"rw","credentials":[{"accessKey":"%s","secretKey":"%s"}],"actions":["Read:%s","Write:%s","List:%s"]},
+    {"name":"nolist","credentials":[{"accessKey":"%s","secretKey":"%s"}],"actions":["Read:%s","Write:%s"]}]}' \
+    "$S3_AK" "$S3_SK" "$S3_RW_AK" "$S3_RW_SK" "$b" "$b" "$b" "$S3_NOLIST_AK" "$S3_NOLIST_SK" "$b" "$b" >"$_S3_CONF"
   chmod 644 "$_S3_CONF"
   docker run -d --name "$name" --network "$net" -v "$_S3_CONF":/etc/s3.json:ro "$S3_IMAGE" \
     server -dir=/data -s3 -s3.port=8333 -s3.config=/etc/s3.json -master.volumeSizeLimitMB=64 >/dev/null

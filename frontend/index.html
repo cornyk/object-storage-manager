@@ -25,25 +25,22 @@
       <span class="brand-name" x-text="t('app.title')"></span>
     </div>
 
-    <div class="side-section" x-text="t('nav.connections')"></div>
+    <div class="side-section side-head">
+      <span x-text="t('nav.connections')"></span>
+      <button class="side-add" @click="openConnEditor()" :title="t('conn.add')" :disabled="!!configError" x-html="icon('plus', 15)"></button>
+    </div>
     <div class="side-list">
       <template x-for="c in connections" :key="c.name">
-        <div class="conn" :class="{open: conn === c.name}">
-          <button class="side-item" :class="{active: conn === c.name && !bucket}" @click="selectConn(c.name)" :title="c.endpoint || c.type">
-            <span class="chev" x-html="icon('chevron', 14)"></span>
-            <span class="ellipsis grow" x-text="c.name"></span>
+        <div class="conn-row" :class="{active: conn === c.name}">
+          <button class="side-item conn-item" @click="selectConn(c.name)" :title="(c.endpoint || c.type) + '\n' + connLocation(c)">
+            <span class="side-ic" x-html="icon('bucket', 16)"></span>
+            <span class="conn-text">
+              <span class="conn-name ellipsis" x-text="c.name"></span>
+              <span class="conn-sub ellipsis" x-text="connLocation(c)"></span>
+            </span>
             <span class="type-tag" x-text="c.type"></span>
           </button>
-          <div class="bucket-list" x-show="conn === c.name">
-            <div class="side-note" x-show="bucketsLoading"><span class="spinner"></span><span x-text="t('nav.loading')"></span></div>
-            <div class="side-note error" x-show="bucketsError" x-text="bucketsError"></div>
-            <template x-for="b in buckets" :key="b.name">
-              <button class="side-item sub" :class="{active: bucket === b.name}" @click="selectBucket(b.name)" :title="b.name">
-                <span class="side-ic" x-html="icon('bucket', 15)"></span><span class="ellipsis" x-text="b.name"></span>
-              </button>
-            </template>
-            <div class="side-note" x-show="!bucketsLoading && !bucketsError && buckets.length === 0" x-text="t('nav.noBuckets')"></div>
-          </div>
+          <button class="conn-edit" @click.stop="openConnEditor(c.name)" :title="t('conn.edit')" x-html="icon('pencil', 14)"></button>
         </div>
       </template>
       <div class="side-note" x-show="connections.length === 0 && !configError" x-text="t('nav.noConnections')"></div>
@@ -83,7 +80,8 @@
         <p class="muted" x-show="!configError" x-text="t('empty.fillHint')"></p>
         <code class="path-chip" x-text="configPath"></code>
         <div class="row gap center">
-          <button class="btn primary" @click="openConfig()" x-text="t('cfg.open')"></button>
+          <button class="btn primary" x-show="!configError" @click="openConnEditor()"><span x-html="icon('plus')"></span><span x-text="t('conn.add')"></span></button>
+          <button class="btn" :class="{primary: configError}" @click="openConfig()" x-text="t('cfg.open')"></button>
           <button class="btn" @click="reloadConfig()" x-text="t('cfg.reload')"></button>
         </div>
       </div>
@@ -92,8 +90,8 @@
     <template x-if="!configError && connections.length > 0 && !bucket">
       <div class="empty-state">
         <div class="empty-icon" x-html="icon('bucket', 28)"></div>
-        <h2 x-text="t('empty.pickBucket')"></h2>
-        <p class="muted" x-text="t('empty.pickBucketHint')"></p>
+        <h2 x-text="t('empty.pickConn')"></h2>
+        <p class="muted" x-text="t('empty.pickConnHint')"></p>
       </div>
     </template>
 
@@ -101,7 +99,7 @@
       <div class="browser">
         <header class="topbar">
           <nav class="crumbs">
-            <button class="crumb root" @click="go('')"><span x-html="icon('bucket', 15)"></span><span x-text="bucket"></span></button>
+            <button class="crumb root" @click="go(rootPrefix)" :title="bucket + '/' + rootPrefix"><span x-html="icon('bucket', 15)"></span><span x-text="rootLabel"></span></button>
             <template x-for="c in crumbs" :key="c.prefix">
               <span class="crumb-wrap"><span class="sep" x-html="icon('chevron', 14)"></span><button class="crumb" @click="go(c.prefix)" x-text="c.name" :title="c.name"></button></span>
             </template>
@@ -136,7 +134,7 @@
               </tr>
             </thead>
             <tbody>
-              <template x-if="prefix">
+              <template x-if="prefix !== rootPrefix">
                 <tr class="row-up" @click="up()"><td></td><td colspan="3"><span class="fi up" x-html="icon('arrowUp', 16)"></span><span x-text="t('list.up')"></span></td></tr>
               </template>
               <template x-for="e in visibleEntries" :key="e.key">
@@ -232,7 +230,7 @@
 
   <!-- ============ Modals ============ -->
   <div class="modal-mask" x-show="modal.type" x-transition.opacity.duration.120ms @mousedown.self="closeModal()">
-    <div class="modal" role="dialog" aria-modal="true">
+    <div class="modal" :class="{wide: modal.type === 'conn'}" role="dialog" aria-modal="true">
       <template x-if="modal.type === 'mkdir'">
         <div>
           <h3 x-text="t('mk.title')"></h3>
@@ -264,6 +262,81 @@
           <textarea class="input link-out" readonly x-show="modal.result" :value="modal.result" @focus="$el.select()"></textarea>
         </div>
       </template>
+      <template x-if="modal.type === 'conn'">
+        <form class="conn-form" @submit.prevent="confirmModal()" autocomplete="off">
+          <h3 x-text="modal.key ? t('conn.edit') : t('conn.new')"></h3>
+          <div class="form-grid">
+            <label for="cf-name" x-text="t('conn.name')"></label>
+            <input id="cf-name" class="input" x-model="modal.form.name" :placeholder="t('conn.namePh')" x-init="$nextTick(() => $el.focus())">
+
+            <label for="cf-type" x-text="t('conn.type')"></label>
+            <select id="cf-type" class="input" x-model="modal.form.type" @change="modal.test = null">
+              <template x-for="ty in connTypes" :key="ty"><option :value="ty" x-text="t('type.' + ty)" :selected="modal.form.type === ty"></option></template>
+            </select>
+
+            <label for="cf-endpoint" x-text="t('conn.endpoint')"></label>
+            <input id="cf-endpoint" class="input mono" x-model="modal.form.endpoint" :placeholder="endpointPlaceholder(modal.form.type)" spellcheck="false">
+
+            <label for="cf-bucket" x-text="t('conn.bucket')"></label>
+            <input id="cf-bucket" class="input mono" x-model="modal.form.bucket" placeholder="my-bucket" spellcheck="false">
+
+            <label for="cf-prefix" x-text="t('conn.prefix')"></label>
+            <div>
+              <input id="cf-prefix" class="input mono" x-model="modal.form.prefix" :placeholder="t('conn.prefixPh')" spellcheck="false">
+              <div class="hint" x-text="t('conn.prefixHint')"></div>
+            </div>
+
+            <label for="cf-ak" x-text="t('conn.ak')"></label>
+            <input id="cf-ak" class="input mono" x-model="modal.form.accessKeyId" spellcheck="false">
+
+            <label for="cf-sk" x-text="t('conn.sk')"></label>
+            <input id="cf-sk" class="input mono" type="password" x-model="modal.form.secretAccessKey" :placeholder="modal.form.hasSecret ? t('conn.skKeep') : ''" autocomplete="new-password">
+          </div>
+
+          <button type="button" class="adv-toggle" @click="modal.advanced = !modal.advanced">
+            <span class="chev" :class="{open: modal.advanced}" x-html="icon('chevron', 13)"></span><span x-text="t('conn.advanced')"></span>
+          </button>
+          <div class="form-grid" x-show="modal.advanced">
+            <label for="cf-region" x-text="t('conn.region')"></label>
+            <input id="cf-region" class="input mono" x-model="modal.form.region" :placeholder="t('conn.regionAuto')" spellcheck="false">
+
+            <label for="cf-ps" x-text="t('conn.pathStyle')"></label>
+            <select id="cf-ps" class="input" x-model="modal.form.pathStyle">
+              <option value="" x-text="t('conn.psDefault')"></option>
+              <option value="true" x-text="t('conn.psOn')"></option>
+              <option value="false" x-text="t('conn.psOff')"></option>
+            </select>
+
+            <label for="cf-token" x-text="t('conn.token')"></label>
+            <input id="cf-token" class="input mono" type="password" x-model="modal.form.sessionToken" :placeholder="modal.form.hasToken ? t('conn.skKeep') : t('conn.tokenPh')" autocomplete="new-password">
+          </div>
+
+          <div class="test-result" x-show="modal.test" :class="modal.test?.ok ? 'ok' : 'err'">
+            <span x-html="icon(modal.test?.ok ? 'check' : 'alert', 15)"></span><span x-text="modal.test?.text"></span>
+          </div>
+          <div class="error-box sm" x-show="modal.error" x-text="modal.error"></div>
+          <div class="muted xs path-note ellipsis" x-text="t('conn.file', {path: configPath})" :title="configPath"></div>
+
+          <div class="modal-actions split">
+            <div class="row gap" x-show="modal.key">
+              <button type="button" class="btn ghost danger" @click="askDeleteConn(modal.key)"><span x-html="icon('trash', 14)"></span><span x-text="t('conn.delete')"></span></button>
+              <button type="button" class="btn ghost" @click="duplicateConn()"><span x-html="icon('copy', 14)"></span><span x-text="t('conn.duplicate')"></span></button>
+            </div>
+            <span class="grow"></span>
+            <button type="button" class="btn" @click="testConn()" :disabled="modal.testing">
+              <span class="spinner" x-show="modal.testing"></span><span x-text="modal.testing ? t('conn.testing') : t('conn.test')"></span>
+            </button>
+            <button type="button" class="btn" @click="closeModal()" x-text="t('common.cancel')"></button>
+            <button type="submit" class="btn primary" :disabled="modal.busy" x-text="t('conn.save')"></button>
+          </div>
+        </form>
+      </template>
+      <template x-if="modal.type === 'connDelete'">
+        <div>
+          <h3 class="danger-title"><span x-html="icon('alert', 18)"></span><span x-text="t('conn.deleteTitle')"></span></h3>
+          <p x-text="t('conn.deleteBody', {name: modal.key})"></p>
+        </div>
+      </template>
       <template x-if="modal.type === 'overwrite'">
         <div>
           <h3 class="warn-title"><span x-html="icon('alert', 18)"></span><span x-text="t(modal.check.conflicts.length ? 'ow.title' : 'ow.titleUnchecked')"></span></h3>
@@ -275,12 +348,12 @@
           <p class="muted sm" x-text="t('ow.choices')"></p>
         </div>
       </template>
-      <div class="error-box sm" x-show="modal.error" x-text="modal.error"></div>
-      <div class="modal-actions">
+      <div class="error-box sm" x-show="modal.error && modal.type !== 'conn'" x-text="modal.error"></div>
+      <div class="modal-actions" x-show="modal.type !== 'conn'">
         <button class="btn" @click="closeModal()" x-text="modal.result ? t('common.close') : t('common.cancel')"></button>
         <button class="btn primary" x-show="modal.type === 'overwrite'" @click="confirmModal('skip')" :disabled="modal.busy" x-text="t('ow.skip')"></button>
-        <button class="btn" :class="['delete', 'overwrite'].includes(modal.type) ? 'danger solid' : 'primary'" @click="confirmModal(modal.type === 'overwrite' ? 'overwrite' : undefined)" :disabled="modal.busy" x-show="!modal.result"
-                x-text="t({mkdir: 'mk.create', delete: 'del.confirm', link: 'link.generate', overwrite: 'ow.confirm'}[modal.type] || 'common.close')"></button>
+        <button class="btn" :class="['delete', 'overwrite', 'connDelete'].includes(modal.type) ? 'danger solid' : 'primary'" @click="confirmModal(modal.type === 'overwrite' ? 'overwrite' : undefined)" :disabled="modal.busy" x-show="!modal.result"
+                x-text="t({mkdir: 'mk.create', delete: 'del.confirm', link: 'link.generate', overwrite: 'ow.confirm', connDelete: 'conn.delete'}[modal.type] || 'common.close')"></button>
       </div>
     </div>
   </div>

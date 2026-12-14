@@ -3,15 +3,22 @@ package storage
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/aws/smithy-go"
+
+	"github.com/cornyk/object-storage-manager/internal/config"
 )
 
 func TestPartSizeFor(t *testing.T) {
@@ -188,11 +195,9 @@ func TestWrapErrors(t *testing.T) {
 	}
 	denied := &smithy.GenericAPIError{Code: "AccessDenied", Message: "no"}
 	err := wrap("list", denied)
-	if !isAccessDenied(err) || !strings.Contains(err.Error(), "AccessDenied") {
-		t.Errorf("denied: %v", err)
-	}
-	if isAccessDenied(wrap("list", &smithy.GenericAPIError{Code: "InvalidAccessKeyId"})) {
-		t.Error("InvalidAccessKeyId is not access denied")
+	var ae smithy.APIError
+	if !errors.As(err, &ae) || ae.ErrorCode() != "AccessDenied" || !strings.Contains(err.Error(), "AccessDenied") {
+		t.Errorf("denied: the API error must stay in the chain and the message: %v", err)
 	}
 	netErr := &net.OpError{Op: "dial", Err: errors.New("connection refused")}
 	if err := wrap("list", netErr); !errors.As(err, new(net.Error)) {
@@ -206,5 +211,55 @@ func TestParentPrefix(t *testing.T) {
 		if got := parentPrefix(in); got != want {
 			t.Errorf("parentPrefix(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// awsLikeNoList serves a bucket the way AWS treats a key without s3:ListBucket:
+// listing is denied and HEAD on a missing object answers 403, not 404.
+func awsLikeNoList(t *testing.T, existing map[string]string) *Client {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Query().Get("list-type") == "2" {
+			w.WriteHeader(http.StatusForbidden)
+			io.WriteString(w, `<?xml version="1.0"?><Error><Code>AccessDenied</Code><Message>Access Denied</Message></Error>`)
+			return
+		}
+		key := strings.TrimPrefix(r.URL.Path, "/b/")
+		body, ok := existing[key]
+		if r.Method == http.MethodHead && ok {
+			w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	t.Cleanup(srv.Close)
+	cfg, err := config.Parse([]byte(fmt.Sprintf(
+		"connections: [{name: t, type: minio, endpoint: %q, bucket: b, access_key_id: k, secret_access_key: s}]", srv.URL)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return New(&cfg.Connections[0])
+}
+
+func TestExistingKeysWithoutListPermission(t *testing.T) {
+	c := awsLikeNoList(t, map[string]string{"up/a.txt": "aaa"})
+	plan := []LocalFile{{Key: "up/a.txt"}, {Key: "up/new.txt"}, {Key: "up/sub/x.txt"}}
+	keys, complete, err := c.ExistingKeys(context.Background(), "b", plan, 0, 0)
+	if err != nil {
+		t.Fatalf("a denied listing must fall back to HEAD: %v", err)
+	}
+	if strings.Join(keys, ",") != "up/a.txt" {
+		t.Errorf("existing = %v", keys)
+	}
+	if complete {
+		t.Error("403 on HEAD cannot be told from a missing object; the check must report itself incomplete")
+	}
+	sizes, err := c.objectSizes(context.Background(), "b", []string{"up/a.txt"})
+	if err != nil || sizes["up/a.txt"] != 3 {
+		t.Errorf("objectSizes without list permission = %v, %v", sizes, err)
+	}
+	if _, err := c.List(context.Background(), "b", "", ""); err == nil || !strings.Contains(err.Error(), "s3:ListBucket") {
+		t.Errorf("a denied listing must name the missing permission: %v", err)
 	}
 }

@@ -13,6 +13,7 @@ import (
 	goruntime "runtime"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -284,6 +285,7 @@ func (c *Client) PlanDownload(ctx context.Context, bucket string, keys []string,
 
 // objectSizes returns the size of each key. Keys are grouped by parent folder
 // and looked up with one listing per folder instead of one HEAD per object.
+// Keys that may not list objects fall back to HEAD requests.
 func (c *Client) objectSizes(ctx context.Context, bucket string, keys []string) (map[string]int64, error) {
 	sizes := make(map[string]int64, len(keys))
 	if len(keys) == 0 {
@@ -295,12 +297,16 @@ func (c *Client) objectSizes(ctx context.Context, bucket string, keys []string) 
 		want[k] = true
 		dirs[parentPrefix(k)] = true
 	}
+listing:
 	for d := range dirs {
 		p := s3.NewListObjectsV2Paginator(c.api, &s3.ListObjectsV2Input{Bucket: aws.String(bucket), Prefix: aws.String(d), Delimiter: aws.String("/")})
 		for p.HasMorePages() {
 			resp, err := p.NextPage(ctx)
+			if isAccessDenied(err) {
+				break listing // no list permission: HEAD every key below
+			}
 			if err != nil {
-				return nil, wrap(i18n.T("st.list"), err)
+				return nil, wrapList(i18n.T("st.list"), err)
 			}
 			for _, o := range resp.Contents {
 				if k := aws.ToString(o.Key); want[k] {
@@ -309,18 +315,68 @@ func (c *Client) objectSizes(ctx context.Context, bucket string, keys []string) 
 			}
 		}
 	}
-	// Anything not found by listing (e.g. eventual consistency) falls back to HEAD,
-	// which also reports a clear error for keys that no longer exist.
+	// Anything not found by listing (no permission, eventual consistency) falls
+	// back to HEAD, which also reports a clear error for keys that no longer exist.
+	var missing []string
 	for _, k := range keys {
 		if _, ok := sizes[k]; !ok {
-			h, err := c.Head(ctx, bucket, k)
-			if err != nil {
-				return nil, err
-			}
-			sizes[k] = h.Size
+			missing = append(missing, k)
 		}
 	}
-	return sizes, nil
+	err := c.headEach(ctx, bucket, missing, func(key string, h *ObjectHead, err error) error {
+		if err != nil {
+			return err
+		}
+		sizes[key] = h.Size
+		return nil
+	})
+	return sizes, err
+}
+
+// headConcurrency is the number of parallel HEAD requests used when listing is
+// not allowed.
+const headConcurrency = 16
+
+// headEach sends HEAD for every key, headConcurrency at a time, and calls fn
+// with each result (one call at a time). The first error fn returns stops the
+// remaining requests and is returned.
+func (c *Client) headEach(ctx context.Context, bucket string, keys []string, fn func(key string, h *ObjectHead, err error) error) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var (
+		mu       sync.Mutex
+		wg       sync.WaitGroup
+		firstErr error
+		sem      = make(chan struct{}, headConcurrency)
+	)
+	for _, k := range keys {
+		select {
+		case sem <- struct{}{}:
+		case <-ctx.Done():
+		}
+		if ctx.Err() != nil {
+			break
+		}
+		wg.Add(1)
+		go func(key string) {
+			defer func() { <-sem; wg.Done() }()
+			h, err := c.Head(ctx, bucket, key)
+			mu.Lock()
+			defer mu.Unlock()
+			if firstErr != nil {
+				return
+			}
+			if err := fn(key, h, err); err != nil {
+				firstErr = err
+				cancel()
+			}
+		}(k)
+	}
+	wg.Wait()
+	if firstErr == nil && ctx.Err() != nil && !errors.Is(ctx.Err(), context.Canceled) {
+		firstErr = ctx.Err()
+	}
+	return firstErr
 }
 
 // parentPrefix returns the folder prefix containing key ("a/b/c" → "a/b/", "a/b/" → "a/").
@@ -428,22 +484,30 @@ func uniquePath(p string, used map[string]bool) string {
 	}
 }
 
+// maxHeadChecks bounds the HEAD requests of a capped ExistingKeys call made
+// with keys that may not list objects.
+const maxHeadChecks = 2000
+
 // ExistingKeys returns the keys of plan that already exist in the bucket,
 // sorted. Like objectSizes it lists each destination folder once instead of
-// issuing a HEAD per file.
+// issuing a HEAD per file; keys without list permission fall back to HEAD.
 //
 // limit caps the number of keys returned and maxDirs the number of folders
-// inspected; 0 means no cap. complete is false when folders were left out
-// because of maxDirs, i.e. when more objects may exist than reported.
+// inspected (and, without list permission, the number of HEAD requests); 0
+// means no cap. complete is false when the answer may miss existing objects:
+// folders or files were left out because of the caps, or a HEAD request was
+// denied, which some services answer instead of "not found" when the key may
+// not list objects.
 func (c *Client) ExistingKeys(ctx context.Context, bucket string, plan []LocalFile, limit, maxDirs int) (keys []string, complete bool, err error) {
 	want := make(map[string]bool, len(plan))
-	dirs := map[string]bool{}
+	byDir := map[string][]string{}
 	for _, f := range plan {
 		want[f.Key] = true
-		dirs[parentPrefix(f.Key)] = true
+		d := parentPrefix(f.Key)
+		byDir[d] = append(byDir[d], f.Key)
 	}
-	ordered := make([]string, 0, len(dirs))
-	for d := range dirs {
+	ordered := make([]string, 0, len(byDir))
+	for d := range byDir {
 		ordered = append(ordered, d)
 	}
 	sort.Strings(ordered)
@@ -452,17 +516,43 @@ func (c *Client) ExistingKeys(ctx context.Context, bucket string, plan []LocalFi
 		ordered, complete = ordered[:maxDirs], false
 	}
 	out := []string{}
+	canList, heads := true, 0
 	for _, d := range ordered {
-		p := s3.NewListObjectsV2Paginator(c.api, &s3.ListObjectsV2Input{Bucket: aws.String(bucket), Prefix: aws.String(d), Delimiter: aws.String("/")})
-		for p.HasMorePages() {
-			resp, err := p.NextPage(ctx)
-			if err != nil {
-				return nil, false, wrap(i18n.T("st.list"), err)
+		if canList {
+			found, err := c.existingByListing(ctx, bucket, d, want)
+			switch {
+			case isAccessDenied(err):
+				canList = false
+			case err != nil:
+				return nil, false, err
+			default:
+				out = append(out, found...)
 			}
-			for _, o := range resp.Contents {
-				if k := aws.ToString(o.Key); want[k] {
-					out = append(out, k)
+		}
+		if !canList {
+			candidates := byDir[d]
+			if maxDirs > 0 && heads+len(candidates) > maxHeadChecks {
+				candidates, complete = candidates[:max(maxHeadChecks-heads, 0)], false
+			}
+			heads += len(candidates)
+			err := c.headEach(ctx, bucket, candidates, func(key string, _ *ObjectHead, err error) error {
+				switch {
+				case err == nil:
+					out = append(out, key)
+				case isNotFound(err):
+				case isAccessDenied(err):
+					complete = false // cannot tell "missing" from "forbidden"
+				default:
+					return err
 				}
+				return nil
+			})
+			if err != nil {
+				return nil, false, err
+			}
+			if maxDirs > 0 && heads >= maxHeadChecks {
+				complete = false
+				break
 			}
 		}
 		if limit > 0 && len(out) >= limit {
@@ -474,4 +564,26 @@ func (c *Client) ExistingKeys(ctx context.Context, bucket string, plan []LocalFi
 		out = out[:limit]
 	}
 	return out, complete, nil
+}
+
+// existingByListing returns the keys in want that exist directly in folder dir.
+// A denied listing is returned unwrapped so the caller can fall back to HEAD.
+func (c *Client) existingByListing(ctx context.Context, bucket, dir string, want map[string]bool) ([]string, error) {
+	var found []string
+	p := s3.NewListObjectsV2Paginator(c.api, &s3.ListObjectsV2Input{Bucket: aws.String(bucket), Prefix: aws.String(dir), Delimiter: aws.String("/")})
+	for p.HasMorePages() {
+		resp, err := p.NextPage(ctx)
+		if isAccessDenied(err) {
+			return nil, err
+		}
+		if err != nil {
+			return nil, wrapList(i18n.T("st.list"), err)
+		}
+		for _, o := range resp.Contents {
+			if k := aws.ToString(o.Key); want[k] {
+				found = append(found, k)
+			}
+		}
+	}
+	return found, nil
 }

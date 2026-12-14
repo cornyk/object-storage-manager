@@ -6,8 +6,7 @@
 clickc() { x mousemove "$1" "$2"; sleep 0.3; x click 1; }
 dblc()   { x mousemove "$1" "$2"; sleep 0.3; x click --repeat 2 --delay 80 1; }
 open_archive() {
-  clickc 131 112; sleep 1      # connection "Demo SeaweedFS"
-  clickc 160 176; sleep 2      # bucket "archive-2026"
+  clickc 150 172; sleep 2      # connection "Archive" (bucket archive-2026)
 }
 
 launch light en

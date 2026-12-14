@@ -16,6 +16,7 @@
 
 ## 功能
 
+- **连接**：每个连接直接打开一个 bucket，可以指定起始目录，只有单个 bucket 或某个目录权限的 AK 也能用。可以在界面里添加、编辑、测试、复制连接，也可以手动编辑 YAML 配置文件。
 - **浏览**：按文件夹方式浏览 bucket，支持面包屑导航、排序、筛选，大目录分页加载。
 - **上传**：可通过对话框或拖拽上传文件和整个文件夹。大文件自动并行分片上传。遇到已存在的文件时，可以选择跳过已存在的、全部覆盖或取消。
 - **下载**：可下载单个文件、多选项或整个文件夹。下载中途的半成品不会出现在目标位置，也不会覆盖本地已有文件。
@@ -53,7 +54,13 @@
 
 ## 配置
 
-首次启动时，程序会生成一份带注释的配置模板，并在界面上显示它的位置：
+每个连接对应**一个 bucket**，可以再指定一个起始目录。程序不会调用 ListBuckets，所以只有单个 bucket（甚至只有其中某个目录）权限的 AK 也能直接使用。
+
+**在界面里配置**：点击"连接"旁的 **+** 添加连接；鼠标移到某个连接上，点击铅笔图标可以编辑、复制或删除。保存前可以点"测试连接"，用填写的 AK/SK 检查 bucket 和起始目录能否访问。编辑时 Secret 留空表示保持原值，已保存的密钥不会显示在界面上。
+
+![连接编辑](docs/screenshots/conn-editor-zh-CN.png)
+
+**直接编辑配置文件**：连接保存在一个 YAML 文件里，也可以手动编辑（点击"打开配置文件"会用文本编辑器打开，保存后点击"重新加载"）。在界面里修改时，只会改写对应的那一条连接，文件里的注释会保留。首次启动时，程序会在下面的位置生成一份带注释的模板：
 
 | 系统 | 位置 |
 |------|------|
@@ -61,22 +68,24 @@
 | Windows | `%AppData%\osm\config.yaml` |
 | Linux | `~/.config/osm/config.yaml`（或 `$XDG_CONFIG_HOME/osm/config.yaml`） |
 
-也可以通过环境变量 `OSM_CONFIG=/path/to/config.yaml` 指定其他位置。点击"打开配置文件"会用文本编辑器打开它；修改保存后，点击"重新加载"即可生效：
+也可以通过环境变量 `OSM_CONFIG=/path/to/config.yaml` 指定其他位置。
 
 ```yaml
 connections:
   - name: 生产环境 R2
     type: r2
     endpoint: https://<account_id>.r2.cloudflarestorage.com
+    bucket: images
     access_key_id: "..."
     secret_access_key: "..."
 
-  - name: OSS 静态资源
+  - name: OSS 上 A 组的日志
     type: oss
     endpoint: https://oss-cn-hangzhou.aliyuncs.com
+    bucket: company-data
+    prefix: team-a/logs          # 这个 AK 只能访问该目录
     access_key_id: "..."
     secret_access_key: "..."
-    buckets: [my-assets]      # AK 没有 ListBuckets 权限时必须填写
 ```
 
 | 字段 | 必填 | 说明 |
@@ -85,10 +94,25 @@ connections:
 | `type` | 否 | 见上表，默认 `other` |
 | `endpoint` | 除 `s3` 外必填 | `http(s)://` 开头的服务地址 |
 | `region` | 否 | 按类型取默认值 |
+| `bucket` | 是 | 这个连接打开的 bucket |
+| `prefix` | 否 | 起始目录；浏览时不会跳出这个目录 |
 | `access_key_id`、`secret_access_key` | 是 | 访问凭证 |
 | `session_token` | 否 | 使用临时凭证时填写 |
 | `path_style` | 否 | 强制使用 path-style（`true`）或 virtual-hosted（`false`） |
-| `buckets` | 否 | 固定显示的 bucket 列表，填写后不再调用 ListBuckets |
+
+### 所需权限
+
+只需要这一个 bucket 内的权限，程序不会列出所有 bucket，也不会修改 bucket 设置。
+
+| 功能 | AWS S3 / MinIO / R2 | 阿里云 OSS | 腾讯云 COS |
+|------|---------------------|-----------|-----------|
+| 浏览文件夹、测试连接 | `s3:ListBucket` | `oss:ListObjects` | `cos:GetBucket` |
+| 预览、下载、预签名链接 | `s3:GetObject` | `oss:GetObject` | `cos:GetObject`、`cos:HeadObject` |
+| 上传、新建文件夹 | `s3:PutObject` | `oss:PutObject` | `cos:PutObject` 及分片上传相关权限 |
+| 清理取消的大文件上传（可选） | `s3:AbortMultipartUpload` | `oss:AbortMultipartUpload` | `cos:AbortMultipartUpload` |
+| 删除 | `s3:DeleteObject` | `oss:DeleteObject` | `cos:DeleteObject` |
+
+没有"列出对象"权限时，界面无法显示文件夹内容，基本没法使用：程序会提示缺少哪个权限，此时只有上传还能用。申请权限时请把这个 bucket（或起始目录）的"列出对象"权限一起申请。
 
 配置中出现未知字段时会直接报错，所以 `acess_key_id` 这类拼写错误会被明确指出，不会被悄悄忽略。界面偏好（主题、语言）保存在配置文件同目录的 `settings.json` 中。
 

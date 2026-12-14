@@ -7,8 +7,11 @@ clickc() { x mousemove "$1" "$2"; sleep 0.3; x click 1; }
 dblc()   { x mousemove "$1" "$2"; sleep 0.3; x click --repeat 2 --delay 80 1; }
 
 open_demo() {
-  clickc 131 112; sleep 1      # connection "Demo SeaweedFS"
-  clickc 160 146; sleep 2      # bucket "demo"
+  clickc 150 126; sleep 2      # connection "Demo SeaweedFS" (bucket demo)
+}
+edit_demo() {                  # hover the connection, click its edit button
+  x mousemove 150 126; sleep 0.5
+  clickc 258 126; sleep 1.5
 }
 
 for theme in light dark; do
@@ -31,8 +34,18 @@ x key Return
 shot task-done 3
 quit
 
-# Configuration error state and broken credentials.
+# Connection editor (stored secrets are never shown).
+for lang in zh-CN en; do
+  launch light "$lang"
+  open_demo
+  edit_demo
+  x mousemove 640 700
+  shot "conn-editor-$lang" 0.5
+  quit
+done
+
+# Broken credentials.
 launch dark zh-TW
-clickc 131 142; sleep 3          # "Broken credentials"
+clickc 150 264; sleep 3          # "Broken credentials"
 shot broken-credentials 1
 quit

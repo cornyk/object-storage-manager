@@ -21,18 +21,45 @@ OSM_DOCKER_ARGS="--network $NET" "$ROOT/scripts/dev.sh" go run ./tools/seed "$S3
 
 mkdir -p "$OUT/cfg"
 cat > "$OUT/cfg/config.yaml" <<YAML
+# Test connections (SeaweedFS on a throw-away Docker network)
 connections:
   - name: Demo SeaweedFS
     type: minio
     endpoint: $S3_ENDPOINT
+    bucket: demo
     access_key_id: $S3_AK
     secret_access_key: $S3_SK
-    buckets: [demo, archive-2026]
+  - name: Archive
+    type: minio
+    endpoint: $S3_ENDPOINT
+    bucket: archive-2026
+    access_key_id: $S3_AK
+    secret_access_key: $S3_SK
+  - name: Logs only
+    type: minio
+    endpoint: $S3_ENDPOINT
+    bucket: demo
+    prefix: logs
+    access_key_id: $S3_AK
+    secret_access_key: $S3_SK
   - name: Broken credentials
     type: minio
     endpoint: $S3_ENDPOINT
+    bucket: demo
     access_key_id: wrong
     secret_access_key: wrong
+  - name: One bucket (read/write/list)
+    type: minio
+    endpoint: $S3_ENDPOINT
+    bucket: $S3_PERM_BUCKET
+    access_key_id: $S3_RW_AK
+    secret_access_key: $S3_RW_SK
+  - name: One bucket (no list)
+    type: minio
+    endpoint: $S3_ENDPOINT
+    bucket: $S3_PERM_BUCKET
+    access_key_id: $S3_NOLIST_AK
+    secret_access_key: $S3_NOLIST_SK
 YAML
 
 if [ -n "$STEPS" ]; then cp "$STEPS" "$OUT/steps.sh"; else

@@ -9,7 +9,6 @@ import (
 	"io"
 	"net"
 	"path"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -50,12 +49,6 @@ func New(conn *config.Connection) *Client {
 	return &Client{conn: *conn, api: api, presign: s3.NewPresignClient(api)}
 }
 
-// Bucket is a bucket shown in the sidebar.
-type Bucket struct {
-	Name      string `json:"name"`
-	CreatedAt string `json:"createdAt"`
-}
-
 // Entry is one row of a directory listing: a folder (common prefix) or an object.
 type Entry struct {
 	Key          string `json:"key"`
@@ -72,30 +65,17 @@ type Page struct {
 	NextToken string  `json:"nextToken"`
 }
 
-// ListBuckets returns the buckets fixed in the config, or calls ListBuckets
-// when none are configured.
-func (c *Client) ListBuckets(ctx context.Context) ([]Bucket, error) {
-	if len(c.conn.Buckets) > 0 {
-		out := make([]Bucket, 0, len(c.conn.Buckets))
-		for _, b := range c.conn.Buckets {
-			out = append(out, Bucket{Name: b})
-		}
-		return out, nil
-	}
-	resp, err := c.api.ListBuckets(ctx, &s3.ListBucketsInput{})
+// Check verifies that the connection can list objects under prefix in bucket,
+// which is what browsing needs. It deliberately does not call ListBuckets:
+// keys are often limited to one bucket or one folder.
+func (c *Client) Check(ctx context.Context, bucket, prefix string) error {
+	_, err := c.api.ListObjectsV2(ctx, &s3.ListObjectsV2Input{
+		Bucket: aws.String(bucket), Prefix: aws.String(prefix), Delimiter: aws.String("/"), MaxKeys: aws.Int32(1),
+	})
 	if err != nil {
-		err = wrap(i18n.T("st.listbuckets"), err)
-		if isAccessDenied(err) {
-			err = &apiError{msg: err.Error() + i18n.T("hint.buckets"), err: err}
-		}
-		return nil, err
+		return wrapList(i18n.T("st.check", bucket+"/"+prefix), err)
 	}
-	out := make([]Bucket, 0, len(resp.Buckets))
-	for _, b := range resp.Buckets {
-		out = append(out, Bucket{Name: aws.ToString(b.Name), CreatedAt: fmtTime(b.CreationDate)})
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
-	return out, nil
+	return nil
 }
 
 // PageSize is the maximum number of entries per listing page.
@@ -114,7 +94,7 @@ func (c *Client) List(ctx context.Context, bucket, prefix, token string) (*Page,
 	}
 	resp, err := c.api.ListObjectsV2(ctx, in)
 	if err != nil {
-		return nil, wrap(i18n.T("st.list"), err)
+		return nil, wrapList(i18n.T("st.list"), err)
 	}
 	page := &Page{Prefix: prefix, Entries: []Entry{}}
 	for _, p := range resp.CommonPrefixes {
@@ -143,7 +123,7 @@ func (c *Client) ListAll(ctx context.Context, bucket, prefix string) ([]Entry, e
 	for p.HasMorePages() {
 		resp, err := p.NextPage(ctx)
 		if err != nil {
-			return nil, wrap(i18n.T("st.list"), err)
+			return nil, wrapList(i18n.T("st.list"), err)
 		}
 		for _, o := range resp.Contents {
 			key := aws.ToString(o.Key)
@@ -344,7 +324,14 @@ func fmtTime(t *time.Time) string {
 // wrap turns an SDK error into a readable message prefixed with msg and,
 // where possible, a hint about the likely cause. The original error is kept
 // in the chain for errors.Is / errors.As.
-func wrap(msg string, err error) error {
+func wrap(msg string, err error) error { return wrapAs(msg, err, i18n.T("hint.denied")) }
+
+// wrapList is wrap for listing calls. Keys scoped to one bucket often may read
+// and write objects but not list them, so a denied listing names the missing
+// permission instead of the generic hint.
+func wrapList(msg string, err error) error { return wrapAs(msg, err, i18n.T("hint.nolist")) }
+
+func wrapAs(msg string, err error, deniedHint string) error {
 	if errors.Is(err, context.Canceled) {
 		return context.Canceled
 	}
@@ -356,7 +343,7 @@ func wrap(msg string, err error) error {
 		hint := ""
 		switch ae.ErrorCode() {
 		case "AccessDenied", "Forbidden":
-			hint = i18n.T("hint.denied")
+			hint = deniedHint
 		case "SignatureDoesNotMatch":
 			hint = i18n.T("hint.sig")
 		case "InvalidAccessKeyId":
@@ -384,11 +371,24 @@ type apiError struct {
 func (e *apiError) Error() string { return e.msg }
 func (e *apiError) Unwrap() error { return e.err }
 
+// isAccessDenied reports whether err is a permission error (403).
 func isAccessDenied(err error) bool {
 	var ae smithy.APIError
 	if errors.As(err, &ae) {
 		switch ae.ErrorCode() {
 		case "AccessDenied", "Forbidden":
+			return true
+		}
+	}
+	return false
+}
+
+// isNotFound reports whether err says that the object does not exist (404).
+func isNotFound(err error) bool {
+	var ae smithy.APIError
+	if errors.As(err, &ae) {
+		switch ae.ErrorCode() {
+		case "NotFound", "NoSuchKey":
 			return true
 		}
 	}

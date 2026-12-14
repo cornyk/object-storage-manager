@@ -41,7 +41,7 @@ func testClient(t *testing.T) (*Client, string) {
 		typ = config.TypeMinIO
 	}
 	cfg, err := config.Parse([]byte(fmt.Sprintf(
-		"connections: [{name: t, type: %s, endpoint: %q, access_key_id: %q, secret_access_key: %q}]",
+		"connections: [{name: t, type: %s, endpoint: %q, bucket: unused, access_key_id: %q, secret_access_key: %q}]",
 		typ, ep, os.Getenv("OSM_TEST_AK"), os.Getenv("OSM_TEST_SK"))))
 	if err != nil {
 		t.Fatal(err)
@@ -73,16 +73,20 @@ func TestIntegrationBrowseAndManage(t *testing.T) {
 	c, bucket := testClient(t)
 	ctx := context.Background()
 
-	buckets, err := c.ListBuckets(ctx)
-	if err != nil {
+	// Check: the bucket is reachable, a missing bucket is reported clearly.
+	if err := c.Check(ctx, bucket, ""); err != nil {
 		t.Fatal(err)
 	}
-	found := false
-	for _, b := range buckets {
-		found = found || b.Name == bucket
+	if err := c.Check(ctx, bucket, "no/such/folder/"); err != nil {
+		t.Fatalf("an empty folder is still accessible: %v", err)
 	}
-	if !found {
-		t.Fatalf("ListBuckets does not include %s: %v", bucket, buckets)
+	if err := c.Check(ctx, bucket+"-missing", ""); err == nil || !strings.Contains(err.Error(), "NoSuchBucket") {
+		t.Fatalf("Check on a missing bucket = %v", err)
+	}
+	wrongKey := c.conn
+	wrongKey.SecretAccessKey = "wrong-secret"
+	if err := New(&wrongKey).Check(ctx, bucket, ""); err == nil {
+		t.Fatal("Check with a wrong secret key must fail")
 	}
 
 	put(t, c, bucket, "root.txt", "hello world")

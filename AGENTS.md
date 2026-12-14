@@ -26,7 +26,9 @@ the menu entry and icons are in `build/linux/`.
 
 - `main.go` – Wails setup; `app.go` config + browsing; `tasks.go` uploads/downloads/deletes
   as background tasks; `preview.go`; `settings.go` theme/language.
-- `internal/config` – config location, strict YAML parsing, per-type defaults.
+- `internal/config` – config location, strict YAML parsing, per-type defaults;
+  `edit.go` rewrites single entries of the YAML node tree for the connection editor
+  (keeps comments, never returns secrets, refuses to touch a file that does not parse).
 - `internal/storage` – all S3 calls (aws-sdk-go-v2). UI-agnostic and tested against SeaweedFS.
 - `internal/i18n` – backend messages; `frontend/i18n.js` – UI strings. Keep the three
   languages (zh-CN, zh-TW, en) in sync; tests check keys and argument counts.

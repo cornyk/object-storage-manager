@@ -23,7 +23,18 @@ const store = {
   get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
   set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* ignore */ } },
 };
-const emptyModal = () => ({ type: '', value: '', key: '', error: '', busy: false, result: '', check: null, paths: null, target: null });
+const emptyModal = () => ({
+  type: '', value: '', key: '', error: '', busy: false, result: '', check: null, paths: null, target: null,
+  form: null, advanced: false, test: null, testing: false, // connection editor
+});
+const CONN_TYPES = ['s3', 'r2', 'oss', 'cos', 'minio', 'other'];
+const ENDPOINT_EXAMPLES = {
+  r2: 'https://<account_id>.r2.cloudflarestorage.com',
+  oss: 'https://oss-cn-hangzhou.aliyuncs.com',
+  cos: 'https://cos.ap-guangzhou.myqcloud.com',
+  minio: 'http://127.0.0.1:9000',
+  other: 'https://s3.example.com',
+};
 const emptyPreview = () => ({ key: '', name: '', loading: false, error: '', data: null });
 
 document.addEventListener('alpine:init', () => {
@@ -35,8 +46,10 @@ document.addEventListener('alpine:init', () => {
     // Config
     configPath: '', configError: '', configCreated: false, connections: [],
     // Location
-    conn: '', buckets: [], bucketsLoading: false, bucketsError: '', bucketsSeq: 0,
-    bucket: '', prefix: '',
+    // A connection opens one bucket at its start folder (rootPrefix, "" or ending
+    // in "/"); navigation stays inside that folder.
+    conn: '', bucket: '', rootPrefix: '', prefix: '',
+    connTypes: CONN_TYPES,
     // Listing
     entries: [], nextToken: '', loading: false, listError: '', listSeq: 0,
     filter: '', sortKey: 'name', sortAsc: true,
@@ -124,63 +137,94 @@ document.addEventListener('alpine:init', () => {
 
     // ---------- Config ----------
     async reloadConfig(manual = true) {
-      const st = await api.LoadConfig();
+      await this.applyState(await api.LoadConfig());
+      if (!this.configError && manual) this.toast(this.t('cfg.reloaded'), 'ok');
+    },
+    // applyState shows a (re)loaded config. The open connection stays open, at
+    // the same folder, unless it was removed or now points somewhere else.
+    async applyState(st) {
       this.configPath = st.configPath;
       this.configError = st.error;
       this.configCreated = st.created;
       this.connections = st.connections || [];
-      const keep = this.connections.some((c) => c.name === this.conn);
-      if (!keep) {
-        this.conn = ''; this.bucket = ''; this.prefix = ''; this.buckets = []; this.entries = [];
+      const c = this.connInfo;
+      if (c && c.bucket === this.bucket && c.prefix === this.rootPrefix) {
+        await this.go(this.prefix);
+      } else if (c) {
+        await this.selectConn(c.name);
+      } else {
+        this.conn = ''; this.bucket = ''; this.rootPrefix = ''; this.prefix = ''; this.entries = [];
         this.closePreview();
         if (this.connections.length === 1) await this.selectConn(this.connections[0].name);
-      } else {
-        const b = this.bucket, p = this.prefix;
-        await this.selectConn(this.conn, true);
-        if (b && this.buckets.some((x) => x.name === b)) { this.bucket = b; await this.go(p); }
-        else { this.bucket = ''; this.entries = []; }
       }
-      if (!st.error && manual) this.toast(this.t('cfg.reloaded'), 'ok');
     },
     async openConfig() {
       try { await api.OpenConfig(); } catch (e) { this.toast(errText(e), 'err'); }
     },
     get connInfo() { return this.connections.find((c) => c.name === this.conn); },
+    connLocation(c) { return c.bucket + (c.prefix ? '/' + c.prefix.slice(0, -1) : ''); },
+    get rootLabel() { return this.connInfo ? this.connLocation(this.connInfo) : this.bucket; },
+    endpointPlaceholder(type) { return ENDPOINT_EXAMPLES[type] || this.t('conn.endpointOptional'); },
 
-    // ---------- Navigation ----------
-    async selectConn(name, keepBucket = false) {
-      if (this.conn !== name || !keepBucket) { this.bucket = ''; this.prefix = ''; this.entries = []; this.closePreview(); }
-      this.conn = name;
-      const seq = ++this.bucketsSeq;
-      this.buckets = []; this.bucketsError = ''; this.bucketsLoading = true;
+    // ---------- Connection editor ----------
+    async openConnEditor(name = '') {
+      let form = {
+        name: '', type: 's3', endpoint: '', region: '', bucket: '', prefix: '', accessKeyId: '',
+        secretAccessKey: '', sessionToken: '', pathStyle: '', hasSecret: false, hasToken: false, secretsFrom: '',
+      };
+      if (name) {
+        try {
+          const f = await api.GetConnection(name);
+          // Stored secrets never come back from the backend; empty fields keep them.
+          form = { ...f, secretAccessKey: '', sessionToken: '', secretsFrom: name };
+        } catch (e) { this.toast(errText(e), 'err'); return; }
+      }
+      this.openModal('conn', name);
+      Object.assign(this.modal, { form, advanced: !!(form.region || form.pathStyle || form.hasToken) });
+    },
+    duplicateConn() {
+      const m = this.modal;
+      m.form = { ...m.form, name: this.t('conn.copyOf', { name: m.key }) };
+      m.key = ''; m.test = null; m.error = '';
+    },
+    async testConn() {
+      const m = this.modal;
+      m.testing = true; m.test = null; m.error = '';
       try {
-        const list = (await api.ListBuckets(name)) || [];
-        if (seq !== this.bucketsSeq) return;
-        this.buckets = list;
-        if (!keepBucket && list.length === 1) await this.selectBucket(list[0].name);
+        await api.TestConnection(m.form);
+        const prefix = m.form.prefix.trim().replace(/^\/+|\/+$/g, '');
+        m.test = { ok: true, text: this.t('conn.testOk', { loc: m.form.bucket.trim() + (prefix ? '/' + prefix : '') }) };
       } catch (e) {
-        if (seq === this.bucketsSeq) this.bucketsError = errText(e);
+        m.test = { ok: false, text: errText(e) };
       } finally {
-        if (seq === this.bucketsSeq) this.bucketsLoading = false;
+        m.testing = false;
       }
     },
-    async selectBucket(name) {
-      this.bucket = name;
+    askDeleteConn(name) { this.openModal('connDelete', name); },
+
+    // ---------- Navigation ----------
+    async selectConn(name) {
+      const c = this.connections.find((x) => x.name === name);
+      if (!c) return;
+      this.conn = name; this.bucket = c.bucket; this.rootPrefix = c.prefix;
       this.closePreview();
-      await this.go('');
+      await this.go(c.prefix);
     },
+    // Breadcrumbs below the start folder (the root crumb shows bucket/start folder).
     get crumbs() {
-      const parts = this.prefix.split('/');
+      const parts = this.prefix.slice(this.rootPrefix.length).split('/');
       parts.pop(); // prefix ends with "/"
-      return parts.map((name, i) => ({ name: name || '(empty)', prefix: parts.slice(0, i + 1).join('/') + '/' }));
+      return parts.map((name, i) => ({ name: name || '(empty)', prefix: this.rootPrefix + parts.slice(0, i + 1).join('/') + '/' }));
     },
     async go(prefix) {
+      if (!prefix.startsWith(this.rootPrefix)) prefix = this.rootPrefix; // never above the start folder
       this.prefix = prefix;
       this.selected = []; this.filter = ''; this.lastClicked = null;
       await this.load(false);
       this.$refs.tableWrap?.scrollTo?.(0, 0);
     },
     up() {
+      if (this.prefix === this.rootPrefix) return;
       const parts = this.prefix.split('/');
       parts.pop(); parts.pop();
       this.go(parts.length ? parts.join('/') + '/' : '');
@@ -270,7 +314,7 @@ document.addEventListener('alpine:init', () => {
       if (typing || this.modal.type || !this.bucket) return;
       if (mod && ev.key === 'f') { ev.preventDefault(); this.$refs.filter?.focus(); }
       else if ((ev.key === 'Delete' || (ev.metaKey && ev.key === 'Backspace')) && this.selected.length) this.openModal('delete');
-      else if (ev.key === 'Backspace' && this.prefix) this.up();
+      else if (ev.key === 'Backspace' && this.prefix !== this.rootPrefix) this.up();
       else if (mod && ev.key === 'a') { ev.preventDefault(); this.toggleAll(true); }
     },
 
@@ -345,6 +389,18 @@ document.addEventListener('alpine:init', () => {
           m.result = r.url;
           if (r.copied) this.toast(this.t('toast.linkCopied'), 'ok');
           else m.error = this.t('link.clipFail');
+        } else if (m.type === 'conn') {
+          const st = await api.SaveConnection(m.key, m.form);
+          const name = m.form.name.trim();
+          this.closeModal();
+          await this.applyState(st);
+          if (this.connections.some((c) => c.name === name)) await this.selectConn(name);
+          this.toast(this.t('conn.saved'), 'ok');
+        } else if (m.type === 'connDelete') {
+          const st = await api.DeleteConnection(m.key);
+          this.closeModal();
+          await this.applyState(st);
+          this.toast(this.t('conn.deleted'), 'ok');
         } else if (m.type === 'overwrite') {
           const { conn, bucket, prefix } = m.target;
           await api.UploadPaths(conn, bucket, prefix, m.paths, choice === 'overwrite' ? 'overwrite' : 'skip');

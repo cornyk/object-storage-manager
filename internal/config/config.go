@@ -35,17 +35,21 @@ type Config struct {
 	Connections []Connection `yaml:"connections"`
 }
 
-// Connection describes one storage endpoint and its credentials.
+// Connection describes one bucket: where it is, how to sign in, and optionally
+// the folder to start in. There is deliberately no bucket listing: access keys
+// are usually scoped to a single bucket (or a folder in it), so the bucket is
+// part of the connection.
 type Connection struct {
-	Name            string   `yaml:"name"`
-	Type            string   `yaml:"type"`
-	Endpoint        string   `yaml:"endpoint"`
-	Region          string   `yaml:"region"`
-	AccessKeyID     string   `yaml:"access_key_id"`
-	SecretAccessKey string   `yaml:"secret_access_key"`
-	SessionToken    string   `yaml:"session_token"`
-	PathStyle       *bool    `yaml:"path_style"`
-	Buckets         []string `yaml:"buckets"`
+	Name            string `yaml:"name"`
+	Type            string `yaml:"type"`
+	Endpoint        string `yaml:"endpoint,omitempty"`
+	Region          string `yaml:"region,omitempty"`
+	Bucket          string `yaml:"bucket"`
+	Prefix          string `yaml:"prefix,omitempty"` // start folder; the app does not navigate above it
+	AccessKeyID     string `yaml:"access_key_id"`
+	SecretAccessKey string `yaml:"secret_access_key"`
+	SessionToken    string `yaml:"session_token,omitempty"`
+	PathStyle       *bool  `yaml:"path_style,omitempty"`
 }
 
 // Parse decodes and validates config data and fills in per-type defaults.
@@ -58,22 +62,30 @@ func Parse(data []byte) (*Config, error) {
 	if err := dec.Decode(&cfg); err != nil && !errors.Is(err, io.EOF) {
 		return nil, i18n.Errorf("cfg.parse", friendlyYAMLError(err))
 	}
+	if err := cfg.validate(); err != nil {
+		return nil, err
+	}
+	return &cfg, nil
+}
+
+// validate normalizes every connection and checks that names are unique.
+func (cfg *Config) validate() error {
 	seen := map[string]bool{}
 	for i := range cfg.Connections {
 		c := &cfg.Connections[i]
-		if err := c.normalize(); err != nil {
+		if err := c.Normalize(); err != nil {
 			label := c.Name
 			if label == "" {
 				label = i18n.T("cfg.nth", i+1)
 			}
-			return nil, fmt.Errorf("%s: %w", label, err)
+			return fmt.Errorf("%s: %w", label, err)
 		}
 		if seen[c.Name] {
-			return nil, i18n.Errorf("cfg.dup", c.Name)
+			return i18n.Errorf("cfg.dup", c.Name)
 		}
 		seen[c.Name] = true
 	}
-	return &cfg, nil
+	return nil
 }
 
 // Load reads and parses the config file at path.
@@ -100,16 +112,29 @@ func (c *Connection) UsePathStyle() bool {
 	return c.PathStyle != nil && *c.PathStyle
 }
 
-// normalize trims fields, validates them and applies the defaults of c.Type.
-func (c *Connection) normalize() error {
+// Normalize trims fields, validates them and applies the defaults of c.Type.
+func (c *Connection) Normalize() error {
 	c.Name = strings.TrimSpace(c.Name)
 	c.Type = strings.ToLower(strings.TrimSpace(c.Type))
 	c.Endpoint = strings.TrimRight(strings.TrimSpace(c.Endpoint), "/")
 	c.Region = strings.TrimSpace(c.Region)
+	c.Bucket = strings.TrimSpace(c.Bucket)
+	c.AccessKeyID = strings.TrimSpace(c.AccessKeyID)
 
 	if c.Name == "" {
 		return i18n.Errorf("cfg.noname")
 	}
+	if c.Bucket == "" {
+		return i18n.Errorf("cfg.nobucket")
+	}
+	if strings.ContainsAny(c.Bucket, "/ ") {
+		return i18n.Errorf("cfg.badbucket", c.Bucket)
+	}
+	prefix, err := normalizePrefix(c.Prefix)
+	if err != nil {
+		return err
+	}
+	c.Prefix = prefix
 	if c.Type == "" {
 		c.Type = TypeOther
 	}
@@ -178,15 +203,22 @@ func (c *Connection) normalize() error {
 	if c.PathStyle == nil {
 		c.PathStyle = &defPathStyle
 	}
+	return nil
+}
 
-	buckets := c.Buckets[:0]
-	for _, b := range c.Buckets {
-		if b = strings.TrimSpace(b); b != "" {
-			buckets = append(buckets, b)
+// normalizePrefix turns a start folder such as "/team-a/logs" into the object
+// key prefix "team-a/logs/". Empty means the bucket root.
+func normalizePrefix(p string) (string, error) {
+	p = strings.Trim(strings.TrimSpace(p), "/")
+	if p == "" {
+		return "", nil
+	}
+	for _, seg := range strings.Split(p, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return "", i18n.Errorf("cfg.badprefix", p)
 		}
 	}
-	c.Buckets = buckets
-	return nil
+	return p + "/", nil
 }
 
 var unknownField = regexp.MustCompile(`^line (\d+): field (\S+) not found in type \S+$`)
@@ -203,6 +235,9 @@ func friendlyYAMLError(err error) error {
 	for _, e := range te.Errors {
 		if m := unknownField.FindStringSubmatch(e); m != nil {
 			e = i18n.T("cfg.unknownfield", m[1], m[2])
+			if m[2] == "buckets" { // the field of versions before 0.1.0
+				e += i18n.T("cfg.bucketsrenamed")
+			}
 		}
 		msgs = append(msgs, e)
 	}
