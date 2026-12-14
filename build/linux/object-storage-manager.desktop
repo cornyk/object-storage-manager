@@ -1,0 +1,18 @@
+[Desktop Entry]
+Type=Application
+Name=Object Storage Manager
+Name[zh_CN]=对象存储管理器
+Name[zh_TW]=物件儲存管理器
+GenericName=Object Storage Client
+GenericName[zh_CN]=对象存储客户端
+GenericName[zh_TW]=物件儲存用戶端
+Comment=Browse and manage S3-compatible object storage
+Comment[zh_CN]=浏览和管理 S3 兼容的对象存储
+Comment[zh_TW]=瀏覽和管理 S3 相容的物件儲存
+Exec=object-storage-manager
+Icon=object-storage-manager
+Terminal=false
+Categories=Network;FileTransfer;
+Keywords=S3;OSS;COS;R2;MinIO;bucket;storage;
+StartupNotify=true
+StartupWMClass=object-storage-manager

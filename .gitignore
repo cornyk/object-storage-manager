@@ -1,0 +1,8 @@
+# Build output
+/build/bin/
+/dist/
+# Local config (contains credentials)
+config.yaml
+*.osm-part
+.DS_Store
+/build/wailsjs/

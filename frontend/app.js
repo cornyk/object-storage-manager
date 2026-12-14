@@ -1,0 +1,407 @@
+// UI logic (Alpine.js component). Backend methods are called through
+// window.go.main.App (injected by Wails, returning Promises); events and file
+// drops come through window.runtime. There is no build step.
+// Depends on i18n.js (translate, LANGS, systemLang) and icons.js (icon, fileKind).
+
+const api = new Proxy({}, {
+  get: (_, name) => (...args) => window.go.main.App[name](...args),
+});
+
+function waitForWails(timeoutMs = 5000) {
+  return new Promise((resolve, reject) => {
+    const start = Date.now();
+    (function check() {
+      if (window.go?.main?.App && window.runtime) return resolve();
+      if (Date.now() - start > timeoutMs) return reject(new Error('runtime'));
+      setTimeout(check, 20);
+    })();
+  });
+}
+
+const errText = (e) => (typeof e === 'string' ? e : e?.message || String(e));
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* ignore */ } },
+};
+const emptyModal = () => ({ type: '', value: '', key: '', error: '', busy: false, result: '', check: null, paths: null, target: null });
+const emptyPreview = () => ({ key: '', name: '', loading: false, error: '', data: null });
+
+document.addEventListener('alpine:init', () => {
+  Alpine.data('osm', () => ({
+    // Preferences
+    settings: { theme: store.get('osm.theme') || 'auto', language: '' },
+    lang: systemLang(),
+    langs: LANGS,
+    // Config
+    configPath: '', configError: '', configCreated: false, connections: [],
+    // Location
+    conn: '', buckets: [], bucketsLoading: false, bucketsError: '', bucketsSeq: 0,
+    bucket: '', prefix: '',
+    // Listing
+    entries: [], nextToken: '', loading: false, listError: '', listSeq: 0,
+    filter: '', sortKey: 'name', sortAsc: true,
+    selected: [], lastClicked: null,
+    // Preview, modal, tasks, toasts
+    preview: emptyPreview(),
+    modal: emptyModal(),
+    tasks: {}, tasksOpen: true,
+    toasts: [], toastSeq: 0,
+    dropHint: false,
+
+    icon, fileKind,
+    t(key, vars) { return translate(this.lang, key, vars); },
+
+    async init() {
+      this.applyTheme();
+      // Items hidden by the filter must not stay selected: Delete would remove
+      // objects the user can no longer see.
+      this.$watch('filter', () => {
+        const visible = new Set(this.visibleEntries.map((e) => e.key));
+        this.selected = this.selected.filter((k) => visible.has(k));
+      });
+      try {
+        await waitForWails();
+      } catch (e) {
+        this.configError = this.t('err.runtime');
+        return;
+      }
+      // Settle the language before loading the config: a first start writes the
+      // config template in that language.
+      try {
+        const s = await api.GetSettings();
+        this.settings = { theme: s.theme, language: s.language };
+      } catch (e) { /* keep defaults */ }
+      this.applyTheme();
+      this.applyLanguage();
+      await api.ApplyLanguage(this.lang);
+
+      window.runtime.EventsOn('task', (tk) => this.onTask(tk));
+      window.runtime.OnFileDrop((x, y, paths) => {
+        this.dropHint = false;
+        if (!this.modal.type) this.uploadPaths(paths); // never replace an open dialog
+      }, false);
+      // OnFileDrop has no enter/leave events; use the HTML drag events for the overlay.
+      let depth = 0;
+      window.addEventListener('dragenter', (e) => {
+        if (e.dataTransfer?.types?.includes('Files')) { depth++; this.dropHint = !!this.bucket && !this.modal.type; }
+      });
+      window.addEventListener('dragleave', () => { if (--depth <= 0) { depth = 0; this.dropHint = false; } });
+      window.addEventListener('drop', () => { depth = 0; this.dropHint = false; });
+      await this.reloadConfig(false);
+    },
+
+    // ---------- Preferences ----------
+    applyTheme() {
+      const th = this.settings.theme;
+      const root = document.documentElement;
+      if (th === 'light' || th === 'dark') root.dataset.theme = th;
+      else delete root.dataset.theme;
+      store.set('osm.theme', th);
+    },
+    applyLanguage() {
+      this.lang = this.settings.language || systemLang();
+      document.documentElement.lang = this.lang;
+      document.title = this.t('app.title');
+    },
+    async saveSettings() {
+      try {
+        const s = await api.SaveSettings(this.settings, systemLang());
+        this.settings = { theme: s.theme, language: s.language };
+      } catch (e) {
+        this.toast(errText(e), 'err');
+      }
+    },
+    setTheme(th) {
+      this.settings.theme = th;
+      this.applyTheme();
+      this.saveSettings();
+    },
+    setLanguage(l) {
+      this.settings.language = l;
+      this.applyLanguage();
+      this.saveSettings();
+    },
+
+    // ---------- Config ----------
+    async reloadConfig(manual = true) {
+      const st = await api.LoadConfig();
+      this.configPath = st.configPath;
+      this.configError = st.error;
+      this.configCreated = st.created;
+      this.connections = st.connections || [];
+      const keep = this.connections.some((c) => c.name === this.conn);
+      if (!keep) {
+        this.conn = ''; this.bucket = ''; this.prefix = ''; this.buckets = []; this.entries = [];
+        this.closePreview();
+        if (this.connections.length === 1) await this.selectConn(this.connections[0].name);
+      } else {
+        const b = this.bucket, p = this.prefix;
+        await this.selectConn(this.conn, true);
+        if (b && this.buckets.some((x) => x.name === b)) { this.bucket = b; await this.go(p); }
+        else { this.bucket = ''; this.entries = []; }
+      }
+      if (!st.error && manual) this.toast(this.t('cfg.reloaded'), 'ok');
+    },
+    async openConfig() {
+      try { await api.OpenConfig(); } catch (e) { this.toast(errText(e), 'err'); }
+    },
+    get connInfo() { return this.connections.find((c) => c.name === this.conn); },
+
+    // ---------- Navigation ----------
+    async selectConn(name, keepBucket = false) {
+      if (this.conn !== name || !keepBucket) { this.bucket = ''; this.prefix = ''; this.entries = []; this.closePreview(); }
+      this.conn = name;
+      const seq = ++this.bucketsSeq;
+      this.buckets = []; this.bucketsError = ''; this.bucketsLoading = true;
+      try {
+        const list = (await api.ListBuckets(name)) || [];
+        if (seq !== this.bucketsSeq) return;
+        this.buckets = list;
+        if (!keepBucket && list.length === 1) await this.selectBucket(list[0].name);
+      } catch (e) {
+        if (seq === this.bucketsSeq) this.bucketsError = errText(e);
+      } finally {
+        if (seq === this.bucketsSeq) this.bucketsLoading = false;
+      }
+    },
+    async selectBucket(name) {
+      this.bucket = name;
+      this.closePreview();
+      await this.go('');
+    },
+    get crumbs() {
+      const parts = this.prefix.split('/');
+      parts.pop(); // prefix ends with "/"
+      return parts.map((name, i) => ({ name: name || '(empty)', prefix: parts.slice(0, i + 1).join('/') + '/' }));
+    },
+    async go(prefix) {
+      this.prefix = prefix;
+      this.selected = []; this.filter = ''; this.lastClicked = null;
+      await this.load(false);
+      this.$refs.tableWrap?.scrollTo?.(0, 0);
+    },
+    up() {
+      const parts = this.prefix.split('/');
+      parts.pop(); parts.pop();
+      this.go(parts.length ? parts.join('/') + '/' : '');
+    },
+    refresh() { if (this.bucket) this.load(false); },
+    loadMore() { this.load(true); },
+    async load(more) {
+      const seq = ++this.listSeq;
+      const { conn, bucket, prefix } = this;
+      const token = more ? this.nextToken : '';
+      this.loading = true; this.listError = '';
+      if (!more) { this.nextToken = ''; }
+      try {
+        const page = await api.List(conn, bucket, prefix, token);
+        if (seq !== this.listSeq) return; // navigated elsewhere meanwhile
+        this.entries = more ? this.entries.concat(page.entries) : page.entries;
+        this.nextToken = page.nextToken;
+        const keys = new Set(this.entries.map((e) => e.key));
+        this.selected = this.selected.filter((k) => keys.has(k));
+      } catch (e) {
+        if (seq === this.listSeq) { this.listError = errText(e); if (!more) this.entries = []; }
+      } finally {
+        if (seq === this.listSeq) this.loading = false;
+      }
+    },
+
+    // ---------- Listing ----------
+    get visibleEntries() {
+      const f = this.filter.trim().toLowerCase();
+      const list = f ? this.entries.filter((e) => e.name.toLowerCase().includes(f)) : this.entries.slice();
+      const k = this.sortKey, dir = this.sortAsc ? 1 : -1;
+      return list.sort((a, b) => {
+        if (a.isDir !== b.isDir) return a.isDir ? -1 : 1; // folders first
+        if (k === 'size') return ((a.size || 0) - (b.size || 0)) * dir;
+        return String(a[k] || '').localeCompare(String(b[k] || ''), undefined, { numeric: true }) * dir;
+      });
+    },
+    sortBy(k) {
+      if (this.sortKey === k) this.sortAsc = !this.sortAsc;
+      else { this.sortKey = k; this.sortAsc = true; }
+    },
+    sortMark(k) { return this.sortKey === k ? (this.sortAsc ? '↑' : '↓') : ''; },
+
+    // ---------- Selection ----------
+    isSelected(key) { return this.selected.includes(key); },
+    toggle(key) {
+      this.selected = this.isSelected(key) ? this.selected.filter((k) => k !== key) : this.selected.concat(key);
+      this.lastClicked = key;
+    },
+    get allChecked() { const v = this.visibleEntries; return v.length > 0 && v.every((e) => this.isSelected(e.key)); },
+    get someChecked() { return this.selected.length > 0 && !this.allChecked; },
+    toggleAll(on) { this.selected = on ? this.visibleEntries.map((e) => e.key) : []; },
+    get selectedFiles() { return this.selected.filter((k) => !k.endsWith('/')); },
+    clickRow(e, ev) {
+      if (ev.metaKey || ev.ctrlKey) return this.toggle(e.key);
+      if (ev.shiftKey && this.lastClicked) {
+        const keys = this.visibleEntries.map((x) => x.key);
+        const a = keys.indexOf(this.lastClicked), b = keys.indexOf(e.key);
+        if (a >= 0 && b >= 0) {
+          const range = keys.slice(Math.min(a, b), Math.max(a, b) + 1);
+          this.selected = Array.from(new Set(this.selected.concat(range)));
+          return;
+        }
+      }
+      this.selected = [e.key];
+      this.lastClicked = e.key;
+      if (!e.isDir && this.preview.key && this.preview.key !== e.key) this.showPreview(e);
+    },
+    openEntry(e) {
+      if (e.isDir) this.go(e.key);
+      else this.showPreview(e);
+    },
+    onKey(ev) {
+      const tag = ev.target.tagName;
+      // Only text fields swallow shortcuts; a focused checkbox or button must not.
+      const typing = tag === 'TEXTAREA' || tag === 'SELECT' || (tag === 'INPUT' && !['checkbox', 'radio', 'button'].includes(ev.target.type));
+      const mod = ev.metaKey || ev.ctrlKey;
+      if (ev.key === 'Enter' && this.modal.type && !['TEXTAREA', 'SELECT', 'BUTTON'].includes(tag)) { ev.preventDefault(); this.confirmModal(); return; }
+      if (ev.key === 'Escape') {
+        if (this.modal.type) this.closeModal();
+        else if (this.preview.key) this.closePreview();
+        else if (typing && this.filter) this.filter = '';
+        else this.selected = [];
+        return;
+      }
+      if (ev.key === 'F5' || (mod && ev.key === 'r')) { ev.preventDefault(); this.refresh(); return; }
+      if (typing || this.modal.type || !this.bucket) return;
+      if (mod && ev.key === 'f') { ev.preventDefault(); this.$refs.filter?.focus(); }
+      else if ((ev.key === 'Delete' || (ev.metaKey && ev.key === 'Backspace')) && this.selected.length) this.openModal('delete');
+      else if (ev.key === 'Backspace' && this.prefix) this.up();
+      else if (mod && ev.key === 'a') { ev.preventDefault(); this.toggleAll(true); }
+    },
+
+    // ---------- Preview ----------
+    async showPreview(e) {
+      const key = e.key;
+      this.preview = { key, name: e.name, loading: true, error: '', data: null };
+      try {
+        const data = await api.Preview(this.conn, this.bucket, key);
+        if (this.preview.key === key) this.preview.data = data;
+      } catch (err) {
+        if (this.preview.key === key) this.preview.error = errText(err);
+      } finally {
+        if (this.preview.key === key) this.preview.loading = false;
+      }
+    },
+    closePreview() { this.preview = emptyPreview(); },
+
+    // ---------- Upload (check for overwrites first) ----------
+    async pickUpload(folder) {
+      try {
+        const paths = await api.PickPaths(folder);
+        if (paths?.length) await this.uploadPaths(paths);
+      } catch (e) { this.toast(errText(e), 'err'); }
+    },
+    async uploadPaths(paths) {
+      if (!this.bucket) { this.toast(this.t('toast.needBucket'), 'err'); return; }
+      if (!paths?.length) return;
+      const { conn, bucket, prefix } = this;
+      try {
+        const check = await api.CheckUpload(conn, bucket, prefix, paths);
+        if (check.conflicts.length || check.incomplete) {
+          this.openModal('overwrite');
+          Object.assign(this.modal, { check, paths, target: { conn, bucket, prefix } });
+          return;
+        }
+        await api.UploadPaths(conn, bucket, prefix, paths, 'overwrite'); // nothing to overwrite
+      } catch (e) { this.toast(errText(e), 'err'); }
+    },
+
+    async download(keys) {
+      if (!keys.length) return;
+      try { await api.Download(this.conn, this.bucket, keys); } catch (e) { this.toast(errText(e), 'err'); }
+    },
+
+    // ---------- Modals ----------
+    openModal(type, key = '') {
+      if (!type) return;
+      document.activeElement?.blur?.(); // so Enter does not re-trigger the button that opened the modal
+      this.modal = { ...emptyModal(), type, key, value: type === 'link' ? 3600 : '' };
+    },
+    closeModal() { this.modal = emptyModal(); },
+    // choice is used by the overwrite dialog: 'skip' (the default, also on Enter) or 'overwrite'.
+    async confirmModal(choice = 'skip') {
+      const m = this.modal;
+      if (m.busy || m.result) return;
+      m.busy = true; m.error = '';
+      try {
+        if (m.type === 'mkdir') {
+          await api.CreateFolder(this.conn, this.bucket, this.prefix, m.value);
+          this.closeModal();
+          this.toast(this.t('toast.folderCreated'), 'ok');
+          this.refresh();
+        } else if (m.type === 'delete') {
+          const keys = this.selected.slice();
+          await api.Delete(this.conn, this.bucket, this.prefix, keys);
+          if (keys.includes(this.preview.key)) this.closePreview();
+          this.selected = [];
+          this.closeModal();
+        } else if (m.type === 'link') {
+          const r = await api.CopyLink(this.conn, this.bucket, m.key, Number(m.value));
+          m.result = r.url;
+          if (r.copied) this.toast(this.t('toast.linkCopied'), 'ok');
+          else m.error = this.t('link.clipFail');
+        } else if (m.type === 'overwrite') {
+          const { conn, bucket, prefix } = m.target;
+          await api.UploadPaths(conn, bucket, prefix, m.paths, choice === 'overwrite' ? 'overwrite' : 'skip');
+          this.closeModal();
+        }
+      } catch (e) {
+        m.error = errText(e);
+      } finally {
+        m.busy = false;
+      }
+    },
+
+    // ---------- Tasks ----------
+    onTask(tk) {
+      const prev = this.tasks[tk.id];
+      this.tasks = { ...this.tasks, [tk.id]: tk };
+      if (tk.status === 'running' || prev?.status === tk.status) return;
+      // Task finished: notify, and refresh the listing if it changed.
+      const here = tk.conn === this.conn && tk.bucket === this.bucket;
+      if (tk.status === 'done') {
+        this.toast(this.t({ upload: 'toast.uploadDone', download: 'toast.downloadDone', delete: 'toast.deleteDone' }[tk.kind], { t: tk.title }), 'ok');
+      } else if (tk.status === 'error') {
+        this.toast(this.t('toast.failed', { kind: this.t('task.' + tk.kind), err: tk.error }), 'err');
+      }
+      if (here && tk.kind !== 'download') this.refresh();
+    },
+    get taskList() { return Object.values(this.tasks).sort((a, b) => Number(b.id.slice(1)) - Number(a.id.slice(1))); },
+    get runningCount() { return this.taskList.filter((x) => x.status === 'running').length; },
+    cancelTask(id) { api.CancelTask(id); },
+    clearTasks() {
+      const keep = {};
+      for (const x of this.taskList) if (x.status === 'running') keep[x.id] = x;
+      this.tasks = keep;
+    },
+    pct(tk) { return tk.total > 0 ? Math.min(100, (tk.done / tk.total) * 100) : (tk.status === 'running' ? 0 : 100); },
+    taskText(tk) {
+      const files = tk.files > 1 ? ' · ' + this.t('task.files', { n: tk.files }) : '';
+      const skipped = tk.skipped ? ' · ' + this.t('task.skipped', { n: tk.skipped }) : '';
+      if (tk.status !== 'running') return this.t('task.' + tk.status) + files + skipped;
+      const progress = tk.unit === 'bytes'
+        ? `${this.fmtSize(tk.done)} / ${this.fmtSize(tk.total)}`
+        : (tk.total ? `${tk.done} / ${tk.total}` : this.t('task.counting'));
+      return progress + (tk.unit === 'bytes' ? files + skipped : '');
+    },
+
+    // ---------- Helpers ----------
+    toast(text, kind = 'info') {
+      const id = ++this.toastSeq;
+      this.toasts = this.toasts.concat({ id, text, kind }).slice(-4);
+      setTimeout(() => { this.toasts = this.toasts.filter((x) => x.id !== id); }, kind === 'err' ? 8000 : 3000);
+    },
+    fmtSize(n) {
+      if (n == null || isNaN(n)) return '';
+      const u = ['B', 'KB', 'MB', 'GB', 'TB'];
+      let i = 0;
+      while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+      return (i === 0 ? n : n.toFixed(n < 10 ? 2 : 1)) + ' ' + u[i];
+    },
+  }));
+});

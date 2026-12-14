@@ -1,0 +1,44 @@
+name: Bug report / 问题反馈
+description: Something does not work as expected.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened? / 发生了什么？
+      description: Include the error message shown in the app, if any.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce / 复现步骤
+      placeholder: |
+        1. ...
+        2. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: App version / 版本
+      placeholder: v0.1.0
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system / 操作系统
+      options: [macOS (Apple silicon), macOS (Intel), Windows, Linux]
+    validations:
+      required: true
+  - type: dropdown
+    id: storage
+    attributes:
+      label: Storage type / 存储类型
+      options: [s3, r2, oss, cos, minio, other]
+    validations:
+      required: true
+  - type: markdown
+    attributes:
+      value: "⚠️ Never paste access keys or secrets. / 请勿粘贴 AccessKey 或密钥。"

@@ -1,0 +1,298 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Object Storage Manager</title>
+  <script>
+    // Apply the cached theme before the first paint to avoid a white flash in dark mode.
+    try { const th = localStorage.getItem('osm.theme'); if (th === 'light' || th === 'dark') document.documentElement.dataset.theme = th; } catch (e) {}
+  </script>
+  <link rel="stylesheet" href="style.css">
+  <script src="i18n.js"></script>
+  <script src="icons.js"></script>
+  <script src="app.js"></script>
+  <script defer src="vendor/alpine.min.js"></script>
+</head>
+<body>
+<div class="app" x-data="osm" x-cloak @keydown.window="onKey($event)">
+
+  <!-- ============ Sidebar ============ -->
+  <aside class="sidebar">
+    <div class="brand">
+      <span class="brand-mark" x-html="icon('logo', 18)"></span>
+      <span class="brand-name" x-text="t('app.title')"></span>
+    </div>
+
+    <div class="side-section" x-text="t('nav.connections')"></div>
+    <div class="side-list">
+      <template x-for="c in connections" :key="c.name">
+        <div class="conn" :class="{open: conn === c.name}">
+          <button class="side-item" :class="{active: conn === c.name && !bucket}" @click="selectConn(c.name)" :title="c.endpoint || c.type">
+            <span class="chev" x-html="icon('chevron', 14)"></span>
+            <span class="ellipsis grow" x-text="c.name"></span>
+            <span class="type-tag" x-text="c.type"></span>
+          </button>
+          <div class="bucket-list" x-show="conn === c.name">
+            <div class="side-note" x-show="bucketsLoading"><span class="spinner"></span><span x-text="t('nav.loading')"></span></div>
+            <div class="side-note error" x-show="bucketsError" x-text="bucketsError"></div>
+            <template x-for="b in buckets" :key="b.name">
+              <button class="side-item sub" :class="{active: bucket === b.name}" @click="selectBucket(b.name)" :title="b.name">
+                <span class="side-ic" x-html="icon('bucket', 15)"></span><span class="ellipsis" x-text="b.name"></span>
+              </button>
+            </template>
+            <div class="side-note" x-show="!bucketsLoading && !bucketsError && buckets.length === 0" x-text="t('nav.noBuckets')"></div>
+          </div>
+        </div>
+      </template>
+      <div class="side-note" x-show="connections.length === 0 && !configError" x-text="t('nav.noConnections')"></div>
+    </div>
+
+    <div class="side-footer">
+      <div class="side-actions">
+        <button class="btn ghost sm" @click="openConfig()" :title="configPath"><span x-html="icon('settings', 14)"></span><span x-text="t('cfg.open')"></span></button>
+        <button class="btn ghost sm" @click="reloadConfig()"><span x-html="icon('refresh', 14)"></span><span x-text="t('cfg.reload')"></span></button>
+      </div>
+      <div class="pref-row">
+        <div class="segmented" role="radiogroup" :aria-label="t('set.theme')">
+          <template x-for="m in ['light', 'dark', 'auto']" :key="m">
+            <button role="radio" :aria-checked="settings.theme === m" :class="{on: settings.theme === m}" @click="setTheme(m)" :title="t('theme.' + m)">
+              <span x-html="icon({light: 'sun', dark: 'moon', auto: 'monitor'}[m], 14)"></span>
+            </button>
+          </template>
+        </div>
+        <label class="lang-select" :title="t('set.language')">
+          <span x-html="icon('globe', 14)"></span>
+          <select :value="settings.language" @change="setLanguage($event.target.value)">
+            <option value="" x-text="t('lang.auto')"></option>
+            <template x-for="l in langs" :key="l.code"><option :value="l.code" x-text="l.label" :selected="settings.language === l.code"></option></template>
+          </select>
+        </label>
+      </div>
+    </div>
+  </aside>
+
+  <!-- ============ Main ============ -->
+  <main class="main">
+    <template x-if="configError || connections.length === 0">
+      <div class="empty-state">
+        <div class="empty-icon" :class="{danger: configError}" x-html="icon(configError ? 'alert' : 'settings', 28)"></div>
+        <h2 x-text="configError ? t('empty.cfgError') : (configCreated ? t('empty.cfgCreated') : t('empty.noConn'))"></h2>
+        <p class="error-box" x-show="configError" x-text="configError"></p>
+        <p class="muted" x-show="!configError" x-text="t('empty.fillHint')"></p>
+        <code class="path-chip" x-text="configPath"></code>
+        <div class="row gap center">
+          <button class="btn primary" @click="openConfig()" x-text="t('cfg.open')"></button>
+          <button class="btn" @click="reloadConfig()" x-text="t('cfg.reload')"></button>
+        </div>
+      </div>
+    </template>
+
+    <template x-if="!configError && connections.length > 0 && !bucket">
+      <div class="empty-state">
+        <div class="empty-icon" x-html="icon('bucket', 28)"></div>
+        <h2 x-text="t('empty.pickBucket')"></h2>
+        <p class="muted" x-text="t('empty.pickBucketHint')"></p>
+      </div>
+    </template>
+
+    <template x-if="bucket">
+      <div class="browser">
+        <header class="topbar">
+          <nav class="crumbs">
+            <button class="crumb root" @click="go('')"><span x-html="icon('bucket', 15)"></span><span x-text="bucket"></span></button>
+            <template x-for="c in crumbs" :key="c.prefix">
+              <span class="crumb-wrap"><span class="sep" x-html="icon('chevron', 14)"></span><button class="crumb" @click="go(c.prefix)" x-text="c.name" :title="c.name"></button></span>
+            </template>
+          </nav>
+          <label class="search">
+            <span x-html="icon('search', 14)"></span>
+            <input type="search" :placeholder="t('tb.filter')" :title="t('tb.filterHint')" x-model="filter" x-ref="filter">
+          </label>
+        </header>
+
+        <div class="toolbar">
+          <button class="btn primary" @click="pickUpload(false)"><span x-html="icon('upload')"></span><span class="lbl" x-text="t('tb.upload')"></span></button>
+          <button class="btn" @click="pickUpload(true)" :title="t('tb.uploadFolder')"><span x-html="icon('folderUp')"></span><span class="lbl" x-text="t('tb.uploadFolder')"></span></button>
+          <button class="btn" @click="openModal('mkdir')" :title="t('tb.newFolder')"><span x-html="icon('folderPlus')"></span><span class="lbl" x-text="t('tb.newFolder')"></span></button>
+          <span class="vsep"></span>
+          <button class="btn" :disabled="selected.length === 0" @click="download(selected)" :title="t('tb.download')"><span x-html="icon('download')"></span><span class="lbl" x-text="t('tb.download')"></span></button>
+          <button class="btn" :disabled="selectedFiles.length !== 1 || selected.length !== 1" @click="openModal('link', selectedFiles[0])" :title="t('tb.link')"><span x-html="icon('link')"></span><span class="lbl" x-text="t('tb.link')"></span></button>
+          <button class="btn danger" :disabled="selected.length === 0" @click="openModal('delete')" :title="t('tb.delete')"><span x-html="icon('trash')"></span><span class="lbl" x-text="t('tb.delete')"></span></button>
+          <span class="grow"></span>
+          <span class="sel-count" x-show="selected.length" x-text="t('tb.selected', {n: selected.length})"></span>
+          <button class="btn icon-only" @click="refresh()" :title="t('tb.refresh') + ' (F5)'" :class="{spinning: loading}"><span x-html="icon('refresh')"></span></button>
+        </div>
+
+        <div class="table-wrap" x-ref="tableWrap">
+          <table class="objects">
+            <thead>
+              <tr>
+                <th class="col-check"><input type="checkbox" class="cb" :checked="allChecked" :indeterminate.prop="someChecked" @change="toggleAll($event.target.checked)"></th>
+                <th class="col-name sortable" @click="sortBy('name')"><span x-text="t('col.name')"></span><span class="sort" x-text="sortMark('name')"></span></th>
+                <th class="col-size sortable" @click="sortBy('size')"><span x-text="t('col.size')"></span><span class="sort" x-text="sortMark('size')"></span></th>
+                <th class="col-time sortable" @click="sortBy('lastModified')"><span x-text="t('col.modified')"></span><span class="sort" x-text="sortMark('lastModified')"></span></th>
+              </tr>
+            </thead>
+            <tbody>
+              <template x-if="prefix">
+                <tr class="row-up" @click="up()"><td></td><td colspan="3"><span class="fi up" x-html="icon('arrowUp', 16)"></span><span x-text="t('list.up')"></span></td></tr>
+              </template>
+              <template x-for="e in visibleEntries" :key="e.key">
+                <tr :class="{sel: isSelected(e.key), dir: e.isDir}" @click="clickRow(e, $event)" @dblclick="openEntry(e)">
+                  <td class="col-check" @click.stop><input type="checkbox" class="cb" :checked="isSelected(e.key)" @change="toggle(e.key)"></td>
+                  <td class="col-name"><span class="fi" :class="e.isDir ? 'folder' : fileKind(e.name)" x-html="icon(e.isDir ? 'folder' : fileKind(e.name), 17)"></span><span class="name" x-text="e.name" :title="e.key"></span></td>
+                  <td class="col-size" x-text="e.isDir ? '—' : fmtSize(e.size)"></td>
+                  <td class="col-time" x-text="e.lastModified || '—'"></td>
+                </tr>
+              </template>
+            </tbody>
+          </table>
+
+          <div class="list-state" x-show="loading && entries.length === 0"><span class="spinner"></span><span x-text="t('list.loading')"></span></div>
+          <div class="list-state error-box" x-show="listError" x-text="listError"></div>
+          <div class="list-empty" x-show="!loading && !listError && entries.length === 0">
+            <div class="empty-icon" x-html="icon('inbox', 26)"></div>
+            <div x-text="t('list.empty')"></div>
+            <div class="muted sm" x-text="t('list.emptyHint')"></div>
+          </div>
+          <div class="list-state muted" x-show="filter && entries.length && visibleEntries.length === 0" x-text="t('list.noMatch', {q: filter})"></div>
+          <div class="list-state" x-show="nextToken && !loading"><button class="btn" @click="loadMore()" x-text="t('list.loadMore')"></button></div>
+
+          <div class="drop-overlay" x-show="dropHint" x-transition.opacity>
+            <div class="drop-card"><span x-html="icon('upload', 28)"></span><div x-text="t('drop.hint')"></div><code x-text="bucket + '/' + prefix"></code></div>
+          </div>
+        </div>
+
+        <footer class="statusbar">
+          <span x-text="t('list.count', {n: entries.length}) + (nextToken ? t('list.more') : '')"></span>
+          <span class="grow"></span>
+          <span class="ellipsis muted" x-text="connInfo?.endpoint || connInfo?.type"></span>
+        </footer>
+      </div>
+    </template>
+  </main>
+
+  <!-- ============ Preview ============ -->
+  <aside class="preview" x-show="preview.key" x-transition:enter.opacity.duration.150ms>
+    <div class="preview-head">
+      <span class="fi" :class="fileKind(preview.name)" x-html="icon(fileKind(preview.name), 18)"></span>
+      <div class="ellipsis grow strong" x-text="preview.name" :title="preview.key"></div>
+      <button class="btn icon-only ghost" @click="closePreview()" :title="t('pv.close') + ' (Esc)'"><span x-html="icon('x')"></span></button>
+    </div>
+    <div class="preview-meta" x-show="preview.data">
+      <div><span class="k" x-text="t('col.size')"></span><span x-text="fmtSize(preview.data?.size)"></span></div>
+      <div><span class="k" x-text="t('pv.type')"></span><span class="ellipsis" x-text="preview.data?.contentType || t('pv.unknownType')"></span></div>
+      <div><span class="k" x-text="t('col.modified')"></span><span x-text="preview.data?.lastModified"></span></div>
+    </div>
+    <div class="preview-body">
+      <div class="list-state" x-show="preview.loading"><span class="spinner"></span><span x-text="t('list.loading')"></span></div>
+      <div class="error-box" x-show="preview.error" x-text="preview.error"></div>
+      <template x-if="preview.data?.kind === 'image'"><div class="img-frame"><img :src="preview.data.dataUrl" alt=""></div></template>
+      <template x-if="preview.data?.kind === 'text'">
+        <div><pre class="code" x-text="preview.data.text"></pre><div class="muted sm" x-show="preview.data.truncated" x-text="t('pv.truncated')"></div></div>
+      </template>
+      <div class="pv-none" x-show="preview.data?.kind === 'none'">
+        <span class="fi lg" :class="fileKind(preview.name)" x-html="icon(fileKind(preview.name), 40)"></span>
+        <div class="muted" x-text="preview.data?.reason"></div>
+      </div>
+    </div>
+    <div class="preview-actions">
+      <button class="btn primary grow" @click="download([preview.key])"><span x-html="icon('download')"></span><span x-text="t('tb.download')"></span></button>
+      <button class="btn grow" @click="openModal('link', preview.key)"><span x-html="icon('link')"></span><span x-text="t('tb.link')"></span></button>
+    </div>
+  </aside>
+
+  <!-- ============ Tasks ============ -->
+  <section class="tasks" x-show="taskList.length" x-transition.opacity>
+    <div class="tasks-head" @click="tasksOpen = !tasksOpen">
+      <span class="spinner" x-show="runningCount"></span>
+      <span class="ok-dot" x-show="!runningCount" x-html="icon('check', 14)"></span>
+      <span class="strong" x-text="runningCount ? t('task.running', {n: runningCount}) : t('task.allDone')"></span>
+      <span class="grow"></span>
+      <button class="btn ghost sm" @click.stop="clearTasks()" x-show="taskList.some(x => x.status !== 'running')" x-text="t('task.clear')"></button>
+      <span class="chev-toggle" :class="{open: tasksOpen}" x-html="icon('chevron', 14)"></span>
+    </div>
+    <div class="tasks-body" x-show="tasksOpen">
+      <template x-for="tk in taskList" :key="tk.id">
+        <div class="task">
+          <div class="task-line">
+            <span class="task-ic" :class="tk.kind" x-html="icon({upload: 'upload', download: 'download', delete: 'trash'}[tk.kind], 14)"></span>
+            <span class="ellipsis grow" x-text="tk.title" :title="tk.location"></span>
+            <button class="btn ghost sm" x-show="tk.status === 'running'" @click="cancelTask(tk.id)" x-text="t('task.cancel')"></button>
+          </div>
+          <div class="bar"><div class="fill" :class="tk.status" :style="`width:${pct(tk)}%`"></div></div>
+          <div class="task-meta"><span x-text="taskText(tk)"></span><span class="grow"></span><span x-show="tk.status === 'running' && tk.unit === 'bytes'" x-text="Math.floor(pct(tk)) + '%'"></span></div>
+          <div class="error sm" x-show="tk.error" x-text="tk.error"></div>
+        </div>
+      </template>
+    </div>
+  </section>
+
+  <!-- ============ Modals ============ -->
+  <div class="modal-mask" x-show="modal.type" x-transition.opacity.duration.120ms @mousedown.self="closeModal()">
+    <div class="modal" role="dialog" aria-modal="true">
+      <template x-if="modal.type === 'mkdir'">
+        <div>
+          <h3 x-text="t('mk.title')"></h3>
+          <p class="muted sm" x-text="t('mk.location', {loc: bucket + '/' + prefix})"></p>
+          <input class="input" x-model="modal.value" :placeholder="t('mk.placeholder')" x-init="$nextTick(() => $el.focus())">
+        </div>
+      </template>
+      <template x-if="modal.type === 'delete'">
+        <div>
+          <h3 class="danger-title"><span x-html="icon('alert', 18)"></span><span x-text="t('del.title')"></span></h3>
+          <p><span x-text="t('del.body', {n: selected.length})"></span> <span x-show="selected.some(k => k.endsWith('/'))" x-text="t('del.folderNote')"></span> <b x-text="t('del.irreversible')"></b></p>
+          <ul class="key-list"><template x-for="k in selected.slice(0, 8)" :key="k"><li class="ellipsis" x-text="k"></li></template></ul>
+          <p class="muted sm" x-show="selected.length > 8" x-text="t('del.more', {n: selected.length - 8})"></p>
+        </div>
+      </template>
+      <template x-if="modal.type === 'link'">
+        <div>
+          <h3 x-text="t('link.title')"></h3>
+          <p class="muted sm ellipsis" x-text="modal.key"></p>
+          <div class="field">
+            <span x-text="t('link.expiry')"></span>
+            <div class="segmented wide">
+              <template x-for="opt in [[900, 'link.15m'], [3600, 'link.1h'], [86400, 'link.1d'], [604800, 'link.7d']]" :key="opt[0]">
+                <button :class="{on: modal.value === opt[0]}" @click="modal.value = opt[0]; modal.result = ''" x-text="t(opt[1])"></button>
+              </template>
+            </div>
+          </div>
+          <p class="muted sm" x-text="t('link.note')"></p>
+          <textarea class="input link-out" readonly x-show="modal.result" :value="modal.result" @focus="$el.select()"></textarea>
+        </div>
+      </template>
+      <template x-if="modal.type === 'overwrite'">
+        <div>
+          <h3 class="warn-title"><span x-html="icon('alert', 18)"></span><span x-text="t(modal.check.conflicts.length ? 'ow.title' : 'ow.titleUnchecked')"></span></h3>
+          <p x-show="modal.check.conflicts.length" x-text="t('ow.body', {files: modal.check.files, size: fmtSize(modal.check.bytes), n: modal.check.conflicts.length + (modal.check.conflicts.length >= 200 ? '+' : '')})"></p>
+          <p x-show="!modal.check.conflicts.length" x-text="t('ow.bodyUnchecked', {files: modal.check.files, size: fmtSize(modal.check.bytes)})"></p>
+          <ul class="key-list" x-show="modal.check.conflicts.length"><template x-for="k in modal.check.conflicts.slice(0, 8)" :key="k"><li class="ellipsis" x-text="k"></li></template></ul>
+          <p class="muted sm" x-show="modal.check.conflicts.length > 8" x-text="t('ow.more')"></p>
+          <p class="note-warn sm" x-show="modal.check.incomplete && modal.check.conflicts.length" x-text="t('ow.incomplete')"></p>
+          <p class="muted sm" x-text="t('ow.choices')"></p>
+        </div>
+      </template>
+      <div class="error-box sm" x-show="modal.error" x-text="modal.error"></div>
+      <div class="modal-actions">
+        <button class="btn" @click="closeModal()" x-text="modal.result ? t('common.close') : t('common.cancel')"></button>
+        <button class="btn primary" x-show="modal.type === 'overwrite'" @click="confirmModal('skip')" :disabled="modal.busy" x-text="t('ow.skip')"></button>
+        <button class="btn" :class="['delete', 'overwrite'].includes(modal.type) ? 'danger solid' : 'primary'" @click="confirmModal(modal.type === 'overwrite' ? 'overwrite' : undefined)" :disabled="modal.busy" x-show="!modal.result"
+                x-text="t({mkdir: 'mk.create', delete: 'del.confirm', link: 'link.generate', overwrite: 'ow.confirm'}[modal.type] || 'common.close')"></button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ Toasts ============ -->
+  <div class="toasts" aria-live="polite">
+    <template x-for="m in toasts" :key="m.id">
+      <div class="toast" :class="m.kind" @click="toasts = toasts.filter(x => x.id !== m.id)" x-transition.opacity>
+        <span x-html="icon(m.kind === 'err' ? 'alert' : 'check', 15)"></span><span x-text="m.text"></span>
+      </div>
+    </template>
+  </div>
+</div>
+</body>
+</html>
