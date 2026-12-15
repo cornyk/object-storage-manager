@@ -6,6 +6,25 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.1] - unreleased
+
+### Added
+- Disconnect button, next to the refresh button and on the connection in the list: it
+  goes back to the choice of a connection.
+- Resizable connection list and preview: drag the divider, double-click to reset.
+
+### Changed
+- The app no longer opens the connection by itself when there is only one.
+- Editing a connection that is not open no longer opens it.
+- The macOS app is named "Object Storage Manager.app" instead of
+  "object-storage-manager.app". Delete the old one after installing this version.
+
+### Fixed
+- Windows: the text in the opened language list touched the left border.
+- The preview could show the file of the previous connection when both have that path.
+- Comments were lost when a connection was added to a config file that held nothing else,
+  or with a comment behind `connections:`.
+
 ## [0.1.0] - 2026-12-11
 
 ### Added

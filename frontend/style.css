@@ -242,6 +242,8 @@ input[type="checkbox"].cb:indeterminate {
   box-shadow: var(--shadow-sm); cursor: pointer;
 }
 .conn-edit:hover { color: var(--accent); }
+.conn-off { right: 38px; }
+.conn-off:hover { color: var(--danger); }
 .conn-row:hover .conn-edit, .conn-edit:focus-visible { display: grid; }
 .conn-row:hover .type-tag { visibility: hidden; }
 .type-tag {
@@ -258,9 +260,11 @@ input[type="checkbox"].cb:indeterminate {
   border-radius: 7px; padding: 0 6px; height: 28px;
 }
 .lang-select:hover { background: var(--bg-hover); color: var(--text); }
+/* WebView2 (Windows) indents the opened list by the padding of the select; the
+   negative margin keeps the text next to its icon. */
 .lang-select select {
   -webkit-appearance: none; appearance: none; border: none; outline: none; cursor: pointer;
-  font-size: 12px; max-width: 96px; padding: 0 14px 0 0; color: inherit;
+  font-size: 12px; max-width: 104px; padding: 0 14px 0 8px; margin-left: -8px; color: inherit;
   background: transparent url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238a8f9c' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E") right center / 11px 11px no-repeat;
 }
 .lang-select option { background: var(--bg); color: var(--text); }
@@ -401,6 +405,19 @@ pre.code {
 }
 .pv-none { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 40px 10px; text-align: center; }
 .preview-actions { display: flex; gap: 8px; padding: 12px 14px; border-top: 1px solid var(--border); }
+
+/* ========== Resizable panes ==========
+ * Dragged widths are capped relative to the window, so that a narrower window
+ * still leaves room for the file list. */
+.sidebar, .preview { position: relative; }
+.sidebar { min-width: 180px; max-width: min(30vw, 400px); }
+.preview { min-width: 240px; max-width: 40vw; }
+.resizer { position: absolute; top: 0; bottom: 0; width: 7px; z-index: 6; cursor: col-resize; }
+.resizer.right { right: -4px; }
+.resizer.left { left: -4px; }
+.resizer::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 1px; background: transparent; transition: background .12s; }
+.resizer:hover::after, .resizer.active::after { background: var(--accent); }
+.app.dragging, .app.dragging * { cursor: col-resize !important; -webkit-user-select: none; user-select: none; }
 
 /* ========== Tasks ========== */
 .tasks {

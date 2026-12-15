@@ -29,6 +29,8 @@ login: start the app, pick a bucket, get to work.
   links** valid for 15 minutes up to 7 days.
 - **Preview** images and text files right in the app.
 - Every transfer is a background task with progress and **cancel**.
+- **Adjustable layout**: drag the edges of the connection list and the preview
+  (double-click an edge to reset it).
 - **Light, dark or system theme**, and **English, Simplified Chinese and Traditional Chinese**.
 - Native builds for **macOS (Intel and Apple silicon), Windows and Linux**, around 10–20 MB.
 
@@ -52,7 +54,7 @@ Download the package for your system from the
 
 | System | Package | Notes |
 |--------|---------|-------|
-| macOS (Apple silicon) | `osm-<version>-darwin-arm64.zip` | Unzip and move the app to Applications. The app is not notarized: the first time, right-click it and choose **Open**, or run `xattr -dr com.apple.quarantine "/Applications/<app>.app"`. |
+| macOS (Apple silicon) | `osm-<version>-darwin-arm64.zip` | Unzip and move the app to Applications. The app is not notarized: the first time, right-click it and choose **Open**, or run `xattr -dr com.apple.quarantine "/Applications/Object Storage Manager.app"`. |
 | macOS (Intel) | `osm-<version>-darwin-amd64.zip` | Same as above. |
 | Windows 10/11 (x64) | `osm-<version>-windows-amd64.exe` | Uses the WebView2 runtime that ships with Windows 10/11. The binary is unsigned, so SmartScreen may ask once: **More info → Run anyway**. |
 | Windows 11 (ARM) | `osm-<version>-windows-arm64.exe` | Same as above. |
@@ -180,7 +182,7 @@ package (macOS, Windows and Linux, each for x86-64 and ARM64) on every push and 
 ## Development
 
 ```sh
-scripts/test.sh        # unit + integration tests (starts a SeaweedFS S3 server in Docker)
+scripts/test.sh        # all tests: unit, integration, UI (starts a SeaweedFS S3 server in Docker)
 scripts/dev.sh go test ./...   # unit tests only
 scripts/build.sh linux && scripts/gui-smoke.sh /tmp/shots   # screenshot the real app on Xvfb
 ```

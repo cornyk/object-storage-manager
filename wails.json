@@ -11,7 +11,7 @@
   },
   "info": {
     "productName": "Object Storage Manager",
-    "productVersion": "0.1.0",
+    "productVersion": "0.1.1",
     "comments": "Desktop client for S3-compatible object storage",
     "copyright": "Copyright (c) 2026 The Object Storage Manager Authors. MIT License."
   }

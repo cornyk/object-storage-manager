@@ -33,8 +33,10 @@ jobs:
             echo "::error::tag $GITHUB_REF_NAME does not match productVersion $version in wails.json"
             exit 1
           fi
-      - name: Unit and integration tests
-        run: scripts/test.sh -count=1
+      # Everything: no package is built, and so no release made, unless every Go
+      # and UI test ran and passed (skipped tests fail the run).
+      - name: All tests
+        run: scripts/test.sh
 
   linux-windows:
     needs: test
@@ -70,6 +72,14 @@ jobs:
         run: |
           export PATH="$(go env GOPATH)/bin:$PATH"
           scripts/build.sh darwin
+      # The Dock and Finder show the bundle's file name; check it and Info.plist.
+      - name: Check the app bundles
+        run: |
+          for z in dist/*-darwin-*.zip; do
+            unzip -l "$z" | grep -q "Object Storage Manager.app/Contents/Info.plist" || { echo "::error::$z: unexpected bundle name"; unzip -l "$z" | head; exit 1; }
+            plist="$(unzip -p "$z" "Object Storage Manager.app/Contents/Info.plist")"
+            echo "$plist" | grep -q "<string>Object Storage Manager</string>" || { echo "::error::$z: bundle name"; echo "$plist"; exit 1; }
+          done
       - uses: actions/upload-artifact@v7
         with:
           name: osm-macos
@@ -93,4 +103,8 @@ jobs:
         run: |
           ls -lh dist
           (cd dist && sha256sum * > SHA256SUMS.txt)
+          # A tag that was moved to another commit replaces its release.
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release delete "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --yes
+          fi
           gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes

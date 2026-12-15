@@ -23,6 +23,7 @@
 - **管理**：删除文件和文件夹（递归删除）、新建文件夹、复制预签名链接（有效期 15 分钟到 7 天）。
 - **预览**：直接在应用内预览图片和文本文件。
 - 所有传输都作为后台任务运行，显示进度，可随时**取消**。
+- **布局可调**：拖动连接列表和预览的边缘可以调整宽度，双击边缘恢复默认。
 - **浅色 / 深色 / 跟随系统**三种主题；**简体中文 / 繁体中文 / English** 三种语言。
 - 提供 **macOS（Intel 与 Apple 芯片）、Windows、Linux** 原生版本，体积约 10–20 MB。
 
@@ -45,7 +46,7 @@
 
 | 系统 | 安装包 | 说明 |
 |------|--------|------|
-| macOS（Apple 芯片） | `osm-<版本>-darwin-arm64.zip` | 解压后拖进"应用程序"。应用未经 Apple 公证，第一次打开时请右键点击并选择"打开"，或执行 `xattr -dr com.apple.quarantine "/Applications/<应用名>.app"`。 |
+| macOS（Apple 芯片） | `osm-<版本>-darwin-arm64.zip` | 解压后拖进"应用程序"。应用未经 Apple 公证，第一次打开时请右键点击并选择"打开"，或执行 `xattr -dr com.apple.quarantine "/Applications/Object Storage Manager.app"`。 |
 | macOS（Intel） | `osm-<版本>-darwin-amd64.zip` | 同上。 |
 | Windows 10/11（x64） | `osm-<版本>-windows-amd64.exe` | 依赖系统自带的 WebView2。程序未签名，SmartScreen 可能提示一次，点击"更多信息 → 仍要运行"即可。 |
 | Windows 11（ARM） | `osm-<版本>-windows-arm64.exe` | 同上。 |
@@ -151,7 +152,7 @@ macOS 安装包只能在 Mac 上构建。GitHub Actions 工作流（[`.github/wo
 ## 开发
 
 ```sh
-scripts/test.sh                 # 单元测试 + 集成测试（自动在 Docker 中启动 SeaweedFS 作为 S3 服务）
+scripts/test.sh                 # 全部测试：单元、集成、界面（自动在 Docker 中启动 SeaweedFS 作为 S3 服务）
 scripts/dev.sh go test ./...    # 只跑单元测试
 scripts/build.sh linux && scripts/gui-smoke.sh /tmp/shots   # 在虚拟显示器（Xvfb）中运行真实应用并截图
 ```

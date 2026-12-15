@@ -13,6 +13,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 VERSION="$(sed -n 's/.*"productVersion": *"\([^"]*\)".*/\1/p' wails.json)"
+PRODUCT="$(sed -n 's/.*"productName": *"\([^"]*\)".*/\1/p' wails.json)"
 DIST="$ROOT/dist"
 mkdir -p "$DIST"
 OS="$(uname -s)"
@@ -53,7 +54,10 @@ build_darwin() {
     rm -rf build/bin/*.app
     wails_local build -platform "darwin/$arch" "${FLAGS[@]}"
     apps=(build/bin/*.app)
-    app="${apps[0]}"
+    # Wails names the bundle after the project ("object-storage-manager.app"); the
+    # Dock and Finder show the bundle's file name, so use the product name.
+    app="build/bin/$PRODUCT.app"
+    [ "${apps[0]}" = "$app" ] || mv "${apps[0]}" "$app"
     ditto -c -k --keepParent "$app" "$DIST/osm-$VERSION-darwin-$arch.zip"
   done
 }

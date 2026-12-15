@@ -23,6 +23,16 @@ const store = {
   get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
   set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* ignore */ } },
 };
+// Pane widths the user dragged, in pixels; null keeps the default. The limits
+// are the min-width and max-width in style.css.
+function loadWidths() {
+  const w = { side: null, preview: null };
+  try {
+    const saved = JSON.parse(store.get('osm.widths') || '{}');
+    for (const k of Object.keys(w)) if (Number.isFinite(saved?.[k]) && saved[k] > 0) w[k] = saved[k];
+  } catch (e) { /* defaults */ }
+  return w;
+}
 const emptyModal = () => ({
   type: '', value: '', key: '', error: '', busy: false, result: '', check: null, paths: null, target: null,
   form: null, advanced: false, test: null, testing: false, // connection editor
@@ -60,6 +70,8 @@ document.addEventListener('alpine:init', () => {
     tasks: {}, tasksOpen: true,
     toasts: [], toastSeq: 0,
     dropHint: false,
+    // Pane widths; drag is the pane being resized.
+    widths: loadWidths(), drag: '',
 
     icon, fileKind,
     t(key, vars) { return translate(this.lang, key, vars); },
@@ -135,6 +147,34 @@ document.addEventListener('alpine:init', () => {
       this.saveSettings();
     },
 
+    // ---------- Layout ----------
+    startDrag(which, ev) {
+      if (ev.button !== 0 || this.drag) return;
+      const el = this.$refs[which];
+      const css = getComputedStyle(el); // min/max-width resolve to pixels
+      const lo = parseFloat(css.minWidth), hi = parseFloat(css.maxWidth);
+      const startX = ev.clientX, startW = el.getBoundingClientRect().width;
+      const dir = which === 'preview' ? -1 : 1; // the preview grows to the left
+      this.drag = which;
+      const move = (e) => {
+        if (!(e.buttons & 1)) return up(); // released outside the window
+        if (e.clientX === startX && !this.widths[which]) return;
+        this.widths[which] = Math.round(Math.min(hi, Math.max(lo, startW + dir * (e.clientX - startX))));
+      };
+      const up = () => {
+        window.removeEventListener('mousemove', move);
+        window.removeEventListener('mouseup', up);
+        this.drag = '';
+        store.set('osm.widths', JSON.stringify(this.widths));
+      };
+      window.addEventListener('mousemove', move);
+      window.addEventListener('mouseup', up);
+    },
+    resetWidth(which) {
+      this.widths[which] = null;
+      store.set('osm.widths', JSON.stringify(this.widths));
+    },
+
     // ---------- Config ----------
     async reloadConfig(manual = true) {
       await this.applyState(await api.LoadConfig());
@@ -153,9 +193,7 @@ document.addEventListener('alpine:init', () => {
       } else if (c) {
         await this.selectConn(c.name);
       } else {
-        this.conn = ''; this.bucket = ''; this.rootPrefix = ''; this.prefix = ''; this.entries = [];
-        this.closePreview();
-        if (this.connections.length === 1) await this.selectConn(this.connections[0].name);
+        this.leaveConn();
       }
     },
     async openConfig() {
@@ -209,6 +247,19 @@ document.addEventListener('alpine:init', () => {
       this.conn = name; this.bucket = c.bucket; this.rootPrefix = c.prefix;
       this.closePreview();
       await this.go(c.prefix);
+    },
+    // leaveConn goes back to the choice of a connection. Every request to the
+    // storage stands alone, so there is nothing to close; running tasks go on.
+    leaveConn() {
+      this.listSeq++; // ignore a listing still running
+      this.conn = ''; this.bucket = ''; this.rootPrefix = ''; this.prefix = '';
+      this.entries = []; this.nextToken = ''; this.loading = false; this.listError = '';
+      this.selected = []; this.filter = ''; this.lastClicked = null;
+      this.closePreview();
+    },
+    disconnect(name) {
+      this.leaveConn();
+      this.toast(this.t('conn.disconnected', { name }), 'ok');
     },
     // Breadcrumbs below the start folder (the root crumb shows bucket/start folder).
     get crumbs() {
@@ -320,15 +371,14 @@ document.addEventListener('alpine:init', () => {
 
     // ---------- Preview ----------
     async showPreview(e) {
-      const key = e.key;
-      this.preview = { key, name: e.name, loading: true, error: '', data: null };
+      this.preview = { key: e.key, name: e.name, loading: true, error: '', data: null };
+      const p = this.preview; // an answer for a preview closed meanwhile goes nowhere
       try {
-        const data = await api.Preview(this.conn, this.bucket, key);
-        if (this.preview.key === key) this.preview.data = data;
+        p.data = await api.Preview(this.conn, this.bucket, p.key);
       } catch (err) {
-        if (this.preview.key === key) this.preview.error = errText(err);
+        p.error = errText(err);
       } finally {
-        if (this.preview.key === key) this.preview.loading = false;
+        p.loading = false;
       }
     },
     closePreview() { this.preview = emptyPreview(); },
@@ -392,9 +442,11 @@ document.addEventListener('alpine:init', () => {
         } else if (m.type === 'conn') {
           const st = await api.SaveConnection(m.key, m.form);
           const name = m.form.name.trim();
+          const open = m.key === this.conn && m.key !== name; // the open one was renamed
           this.closeModal();
           await this.applyState(st);
-          if (this.connections.some((c) => c.name === name)) await this.selectConn(name);
+          // Open a new connection; editing another one does not leave this page.
+          if (!m.key || open) await this.selectConn(name);
           this.toast(this.t('conn.saved'), 'ok');
         } else if (m.type === 'connDelete') {
           const st = await api.DeleteConnection(m.key);

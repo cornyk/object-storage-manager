@@ -7,8 +7,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
-
 	"github.com/cornyk/object-storage-manager/internal/config"
 	"github.com/cornyk/object-storage-manager/internal/i18n"
 	"github.com/cornyk/object-storage-manager/internal/storage"
@@ -114,11 +112,7 @@ func (a *App) OpenConfig() error {
 	default:
 		cmd = exec.Command("xdg-open", p)
 	}
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	go cmd.Wait() // reap the child process
-	return nil
+	return startCommand(cmd)
 }
 
 // client returns the (cached) storage client for a connection.
@@ -250,6 +244,6 @@ func (a *App) CopyLink(conn, bucket, key string, expirySeconds int) (*LinkResult
 	if err != nil {
 		return nil, err
 	}
-	copied := runtime.ClipboardSetText(a.ctx, u) == nil
+	copied := clipboardSetText(a.ctx, u) == nil
 	return &LinkResult{URL: u, Copied: copied}, nil
 }

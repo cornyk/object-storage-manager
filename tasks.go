@@ -79,7 +79,7 @@ func (a *App) emit(t *task, force bool) {
 	t.lastEmit = time.Now()
 	info := t.info
 	t.mu.Unlock()
-	runtime.EventsEmit(a.ctx, "task", info)
+	eventsEmit(a.ctx, "task", info)
 }
 
 func (a *App) progress(t *task, delta int64) {
@@ -169,13 +169,13 @@ func taskTitle(n int, first string) string {
 // is true) to upload. It returns an empty list when the user cancels.
 func (a *App) PickPaths(folder bool) ([]string, error) {
 	if folder {
-		p, err := runtime.OpenDirectoryDialog(a.ctx, runtime.OpenDialogOptions{Title: i18n.T("dlg.pickfolder")})
+		p, err := openDirectoryDialog(a.ctx, runtime.OpenDialogOptions{Title: i18n.T("dlg.pickfolder")})
 		if err != nil || p == "" {
 			return []string{}, err
 		}
 		return []string{p}, nil
 	}
-	ps, err := runtime.OpenMultipleFilesDialog(a.ctx, runtime.OpenDialogOptions{Title: i18n.T("dlg.pickfiles")})
+	ps, err := openMultipleFilesDialog(a.ctx, runtime.OpenDialogOptions{Title: i18n.T("dlg.pickfiles")})
 	if ps == nil {
 		ps = []string{}
 	}
@@ -328,9 +328,9 @@ func (a *App) Download(conn, bucket string, keys []string) (string, error) {
 	single := len(keys) == 1 && !strings.HasSuffix(keys[0], "/")
 	var location string
 	if single {
-		location, err = runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{Title: i18n.T("dlg.saveto"), DefaultFilename: path.Base(keys[0])})
+		location, err = saveFileDialog(a.ctx, runtime.SaveDialogOptions{Title: i18n.T("dlg.saveto"), DefaultFilename: path.Base(keys[0])})
 	} else {
-		location, err = runtime.OpenDirectoryDialog(a.ctx, runtime.OpenDialogOptions{Title: i18n.T("dlg.dldir"), CanCreateDirectories: true})
+		location, err = openDirectoryDialog(a.ctx, runtime.OpenDialogOptions{Title: i18n.T("dlg.dldir"), CanCreateDirectories: true})
 	}
 	if err != nil || location == "" {
 		return "", err

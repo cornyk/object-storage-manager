@@ -16,10 +16,10 @@
   <script defer src="vendor/alpine.min.js"></script>
 </head>
 <body>
-<div class="app" x-data="osm" x-cloak @keydown.window="onKey($event)">
+<div class="app" x-data="osm" x-cloak @keydown.window="onKey($event)" :class="{dragging: !!drag}">
 
   <!-- ============ Sidebar ============ -->
-  <aside class="sidebar">
+  <aside class="sidebar" x-ref="side" :style="{width: widths.side ? widths.side + 'px' : ''}">
     <div class="brand">
       <span class="brand-mark" x-html="icon('logo', 18)"></span>
       <span class="brand-name" x-text="t('app.title')"></span>
@@ -40,6 +40,7 @@
             </span>
             <span class="type-tag" x-text="c.type"></span>
           </button>
+          <button class="conn-edit conn-off" x-show="conn === c.name" @click.stop="disconnect(c.name)" :title="t('conn.disconnect')" x-html="icon('power', 14)"></button>
           <button class="conn-edit" @click.stop="openConnEditor(c.name)" :title="t('conn.edit')" x-html="icon('pencil', 14)"></button>
         </div>
       </template>
@@ -68,6 +69,7 @@
         </label>
       </div>
     </div>
+    <div class="resizer right" :class="{active: drag === 'side'}" @mousedown.prevent="startDrag('side', $event)" @dblclick="resetWidth('side')" :title="t('pane.resize')"></div>
   </aside>
 
   <!-- ============ Main ============ -->
@@ -121,6 +123,7 @@
           <span class="grow"></span>
           <span class="sel-count" x-show="selected.length" x-text="t('tb.selected', {n: selected.length})"></span>
           <button class="btn icon-only" @click="refresh()" :title="t('tb.refresh') + ' (F5)'" :class="{spinning: loading}"><span x-html="icon('refresh')"></span></button>
+          <button class="btn icon-only" @click="disconnect(conn)" :title="t('conn.disconnect')"><span x-html="icon('power')"></span></button>
         </div>
 
         <div class="table-wrap" x-ref="tableWrap">
@@ -173,7 +176,7 @@
   </main>
 
   <!-- ============ Preview ============ -->
-  <aside class="preview" x-show="preview.key" x-transition:enter.opacity.duration.150ms>
+  <aside class="preview" x-ref="preview" :style="{width: widths.preview ? widths.preview + 'px' : ''}" x-show="preview.key" x-transition:enter.opacity.duration.150ms>
     <div class="preview-head">
       <span class="fi" :class="fileKind(preview.name)" x-html="icon(fileKind(preview.name), 18)"></span>
       <div class="ellipsis grow strong" x-text="preview.name" :title="preview.key"></div>
@@ -200,6 +203,7 @@
       <button class="btn primary grow" @click="download([preview.key])"><span x-html="icon('download')"></span><span x-text="t('tb.download')"></span></button>
       <button class="btn grow" @click="openModal('link', preview.key)"><span x-html="icon('link')"></span><span x-text="t('tb.link')"></span></button>
     </div>
+    <div class="resizer left" :class="{active: drag === 'preview'}" @mousedown.prevent="startDrag('preview', $event)" @dblclick="resetWidth('preview')" :title="t('pane.resize')"></div>
   </aside>
 
   <!-- ============ Tasks ============ -->
