@@ -118,16 +118,16 @@ test('listing: an answer for a folder that was left is ignored', async () => {
   assert.deepEqual([p.ui.listError, p.ui.entries.length, p.ui.loading], ['denied', 0, false]);
 });
 
-test('disconnect: back to the choice, a listing still running is ignored', async () => {
+test('the open connection is gone: back to the choice, a listing still running is ignored', async () => {
   const p = await open();
   const slow = deferred();
   p.backend.List = () => slow.promise;
   p.ui.refresh();
-  p.ui.disconnect('a');
+  p.backend.LoadConfig = () => state([CONNS[1]]);
+  await p.ui.reloadConfig(false);
   slow.resolve(PAGE);
   await settle();
   assert.deepEqual([p.ui.conn, p.ui.bucket, p.ui.entries.length, p.ui.loading], ['', '', 0, false]);
-  assert.deepEqual(p.toasts(), ['ok: ' + p.ui.t('conn.disconnected', { name: 'a' })]);
   const n = p.calls.length;
   p.ui.refresh();
   assert.equal(p.calls.length, n, 'nothing to refresh');
@@ -230,7 +230,7 @@ test('upload: asks before overwriting and keeps the folder it was for', async ()
   p.backend.PickPaths = () => Promise.reject('no dialog');
   await ui.pickUpload(false);
   assert.equal(p.toasts().at(-1), 'err: no dialog');
-  ui.disconnect('a');
+  ui.leaveConn();
   await ui.uploadPaths(['/x']);
   assert.equal(p.toasts().at(-1), 'err: ' + ui.t('toast.needBucket'));
 });

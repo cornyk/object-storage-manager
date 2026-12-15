@@ -9,8 +9,6 @@ All notable changes to this project are documented here. The format follows
 ## [0.1.1] - unreleased
 
 ### Added
-- Disconnect button, next to the refresh button and on the connection in the list: it
-  goes back to the choice of a connection.
 - Resizable connection list and preview: drag the divider, double-click to reset.
 
 ### Changed

@@ -242,8 +242,6 @@ input[type="checkbox"].cb:indeterminate {
   box-shadow: var(--shadow-sm); cursor: pointer;
 }
 .conn-edit:hover { color: var(--accent); }
-.conn-off { right: 38px; }
-.conn-off:hover { color: var(--danger); }
 .conn-row:hover .conn-edit, .conn-edit:focus-visible { display: grid; }
 .conn-row:hover .type-tag { visibility: hidden; }
 .type-tag {

@@ -257,10 +257,6 @@ document.addEventListener('alpine:init', () => {
       this.selected = []; this.filter = ''; this.lastClicked = null;
       this.closePreview();
     },
-    disconnect(name) {
-      this.leaveConn();
-      this.toast(this.t('conn.disconnected', { name }), 'ok');
-    },
     // Breadcrumbs below the start folder (the root crumb shows bucket/start folder).
     get crumbs() {
       const parts = this.prefix.slice(this.rootPrefix.length).split('/');

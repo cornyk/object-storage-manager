@@ -40,7 +40,6 @@
             </span>
             <span class="type-tag" x-text="c.type"></span>
           </button>
-          <button class="conn-edit conn-off" x-show="conn === c.name" @click.stop="disconnect(c.name)" :title="t('conn.disconnect')" x-html="icon('power', 14)"></button>
           <button class="conn-edit" @click.stop="openConnEditor(c.name)" :title="t('conn.edit')" x-html="icon('pencil', 14)"></button>
         </div>
       </template>
@@ -123,7 +122,6 @@
           <span class="grow"></span>
           <span class="sel-count" x-show="selected.length" x-text="t('tb.selected', {n: selected.length})"></span>
           <button class="btn icon-only" @click="refresh()" :title="t('tb.refresh') + ' (F5)'" :class="{spinning: loading}"><span x-html="icon('refresh')"></span></button>
-          <button class="btn icon-only" @click="disconnect(conn)" :title="t('conn.disconnect')"><span x-html="icon('power')"></span></button>
         </div>
 
         <div class="table-wrap" x-ref="tableWrap">
