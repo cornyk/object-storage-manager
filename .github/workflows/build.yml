@@ -78,6 +78,7 @@ jobs:
           for z in dist/*-darwin-*.zip; do
             unzip -l "$z" | grep -q "Object Storage Manager.app/Contents/Info.plist" || { echo "::error::$z: unexpected bundle name"; unzip -l "$z" | head; exit 1; }
             plist="$(unzip -p "$z" "Object Storage Manager.app/Contents/Info.plist")"
+            echo "$plist" | grep -q "io.github.cornyk.object-storage-manager" || { echo "::error::$z: bundle identifier"; echo "$plist"; exit 1; }
             echo "$plist" | grep -q "<string>Object Storage Manager</string>" || { echo "::error::$z: bundle name"; echo "$plist"; exit 1; }
           done
       - uses: actions/upload-artifact@v7

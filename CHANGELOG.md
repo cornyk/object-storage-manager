@@ -16,6 +16,8 @@ All notable changes to this project are documented here. The format follows
 - Editing a connection that is not open no longer opens it.
 - The macOS app is named "Object Storage Manager.app" instead of
   "object-storage-manager.app". Delete the old one after installing this version.
+- The macOS bundle identifier is `io.github.cornyk.object-storage-manager`; macOS may ask
+  again for access to folders.
 
 ### Fixed
 - Windows: the text in the opened language list touched the left border.
